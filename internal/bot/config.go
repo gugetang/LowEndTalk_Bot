@@ -23,7 +23,7 @@ type Exit struct {
 
 // Config 是全部生效配置。env 标签为环境变量名，label/group 供后台表单使用。
 type Config struct {
-	// 提取方式：ai（AI 接口）/ translate（谷歌翻译）/ none（纯文本）
+	// 提取方式：auto（默认，AI→谷歌翻译→原文）/ ai（仅AI）/ translate（仅翻译）/ none（仅原文）
 	ExtractMode string `json:"extract_mode" env:"EXTRACT_MODE" label:"提取方式" group:"AI 提取"`
 
 	// AI（OpenAI 兼容接口）
@@ -82,7 +82,7 @@ type Config struct {
 
 func defaultConfig() *Config {
 	return &Config{
-		ExtractMode:         "ai",
+		ExtractMode:         "auto",
 		AIBaseURL:           "https://api.openai.com/v1",
 		AITimeout:           60,
 		AIMaxRetries:        2,
@@ -361,15 +361,18 @@ func (c *Config) Categories() []string {
 	return out
 }
 
-// ExtractModeNormalized 返回规范化的提取方式：ai / translate / none（非法值按 ai）。
+// ExtractModeNormalized 返回规范化的提取方式：
+// auto（默认）/ ai / translate / none（非法值按 auto）。
 func (c *Config) ExtractModeNormalized() string {
 	switch strings.ToLower(strings.TrimSpace(c.ExtractMode)) {
+	case "ai":
+		return "ai"
 	case "translate":
 		return "translate"
 	case "none":
 		return "none"
 	default:
-		return "ai"
+		return "auto"
 	}
 }
 

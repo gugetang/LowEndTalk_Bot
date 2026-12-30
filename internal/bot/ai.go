@@ -44,19 +44,35 @@ const aiSystemPrompt = `你是一个 VPS 优惠线报编辑。根据用户给出
 所有字段用中文（专有名词可保留英文）。信息缺失的字段填空字符串，不要编造。`
 
 // ExtractOffer 按提取方式提取线报：
-// ai 调用 AI 接口（未配置、全部模型失败或校验不合格时降级纯文本）；
-// translate 纯文本提取 + 谷歌翻译标题/摘要；none 纯文本不翻译。
+// auto（默认）自动链：配了 AI Key 且提取成功用 AI，没有/失败谷歌翻译，
+// 翻译也失败最后原文纯文本；ai 仅 AI（失败降级纯文本）；
+// translate 仅谷歌翻译；none 仅原文纯文本。
 func ExtractOffer(ctx context.Context, cfg *Config, em *ExitManager, post Post, detail *Detail) *OfferInfo {
 	switch cfg.ExtractModeNormalized() {
 	case "none":
 		return fallbackInfo(post, detail)
 	case "translate":
 		return translateInfo(ctx, em, post, detail)
+	case "ai":
+		info, _ := extractAI(ctx, cfg, em, post, detail)
+		return info
+	default: // auto
+		if cfg.AIAPIKey != "" && len(cfg.AIModels()) > 0 {
+			if info, ok := extractAI(ctx, cfg, em, post, detail); ok {
+				return info
+			}
+		}
+		return translateInfo(ctx, em, post, detail)
 	}
+}
+
+// extractAI 调用 AI 接口提取；成功返回 (info, true)，
+// 未配置/全部模型失败/校验不合格返回纯文本降级与 false。
+func extractAI(ctx context.Context, cfg *Config, em *ExitManager, post Post, detail *Detail) (*OfferInfo, bool) {
 	content := truncateRunes(detail.Text, cfg.AIContentLimit)
 	models := cfg.AIModels()
 	if cfg.AIAPIKey == "" || len(models) == 0 {
-		return fallbackInfo(post, detail)
+		return fallbackInfo(post, detail), false
 	}
 	userPrompt := buildUserPrompt(post, content, detail)
 	cands := em.ProxyCandidates(cfg.AIProxyMode, cfg.AIProxyID)
@@ -81,7 +97,7 @@ func ExtractOffer(ctx context.Context, cfg *Config, em *ExitManager, post Post, 
 			if info.OrderURL == "" {
 				info.OrderURL = guessOrderURL(detail)
 			}
-			return info
+			return info, true
 		}
 	}
 	info := fallbackInfo(post, detail)
@@ -89,7 +105,7 @@ func ExtractOffer(ctx context.Context, cfg *Config, em *ExitManager, post Post, 
 		// AI 回了纯文本而非 JSON：保留原文作为摘要
 		info.Summary = truncateRunes(t, 800)
 	}
-	return info
+	return info, false
 }
 
 // Validate 校验提取质量：非优惠判定（is_offer=false）本身即合格；
@@ -222,8 +238,6 @@ func ParseAIJSON(text string) (*OfferInfo, bool) {
 	return &info, true
 }
 
-var priceExtractRe = regexp.MustCompile(`(?i)[$€£¥]\s?\d+(?:\.\d+)?(?:\s*(?:/|per\s+)\s*(?:yr|year|mo|month|annum))?`)
-
 // fallbackInfo 无 AI 时的纯文本提取：商家取发帖账号，价格取标题/正文首个价格，
 // 摘要为正文纯文本截断，订购链接取排序首选。
 func fallbackInfo(post Post, detail *Detail) *OfferInfo {
@@ -232,18 +246,16 @@ func fallbackInfo(post Post, detail *Detail) *OfferInfo {
 	if merchant == "" && detail != nil {
 		merchant = detail.Author
 	}
-	price := priceExtractRe.FindString(post.Title)
-	if price == "" {
-		price = priceExtractRe.FindString(detail.Text)
-	}
-	return &OfferInfo{
+	info := &OfferInfo{
 		IsOffer:  !IsStrongNonOfferTitle(post.Title),
 		Merchant: merchant,
-		Price:    strings.TrimSpace(price),
 		Summary:  summary,
 		OrderURL: guessOrderURL(detail),
 		Source:   "fallback",
 	}
+	// 关键词结构化提取：价格/套餐配置/优惠码，提取到才显示
+	extractKeywords(info, post.Title, detail.Text)
+	return info
 }
 
 // guessOrderURL 取订购入口首选：优先详情页排序好的 OrderLinks，

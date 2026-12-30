@@ -25,6 +25,7 @@ func TestParseAIJSON(t *testing.T) {
 func TestExtractOfferFallbackWithoutAI(t *testing.T) {
 	t.Setenv("DATA_DIR", t.TempDir())
 	cfg := defaultConfig() // 无 API Key
+	cfg.ExtractMode = "ai" // 仅AI：无 Key 降级纯文本，不走翻译
 	em := &ExitManager{Cfg: cfg, State: LoadState()}
 	detail := &Detail{
 		Text:  "Great VPS deal in Frankfurt, 2GB RAM.",

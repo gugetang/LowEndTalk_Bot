@@ -109,6 +109,7 @@ func TestExtractOfferAllInvalidFallbackMarked(t *testing.T) {
 	cfg.AIAPIKey = "test-key"
 	cfg.AIModel = "primary"
 	cfg.AIMaxRetries = 2
+	cfg.ExtractMode = "ai" // 仅AI：全部不合格降级纯文本，不走翻译
 	em := &ExitManager{Cfg: cfg, State: LoadState()}
 	info := ExtractOffer(context.Background(), cfg, em,
 		Post{Title: "Host $12/year"}, &Detail{Text: "2GB KVM $12/year in Frankfurt"})

@@ -32,6 +32,7 @@ func TestScanOnceDryRunAndDedup(t *testing.T) {
 	}, &attempts)
 
 	cfg := defaultConfig()
+	cfg.ExtractMode = "none" // 引擎测试不走翻译/AI，避免真实请求与限速等待
 	cfg.FetchDelayMinMS, cfg.FetchDelayMaxMS = 0, 0
 	cfg.PostLookbackDays = 1
 	cfg.TGBotToken = "test-token"
@@ -77,6 +78,7 @@ func TestScanOnceBlocked(t *testing.T) {
 		},
 	}, &attempts)
 	cfg := defaultConfig()
+	cfg.ExtractMode = "none" // 引擎测试不走翻译/AI，避免真实请求与限速等待
 	cfg.FetchDelayMinMS, cfg.FetchDelayMaxMS = 0, 0
 	state := LoadState()
 	em := &ExitManager{Cfg: cfg, State: state, Factory: factory}
