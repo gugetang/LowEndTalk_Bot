@@ -88,7 +88,7 @@ func extractAI(ctx context.Context, cfg *Config, em *ExitManager, post Post, det
 		return fallbackInfo(post, detail), false
 	}
 	userPrompt := buildUserPrompt(post, content, detail)
-	cands := em.ProxyCandidates(cfg.AIProxyMode, cfg.AIProxyID)
+	cands := em.ProxyCandidates("follow", "") // 固定跟随扫描出口
 	timeout := time.Duration(cfg.AITimeout) * time.Second
 	retries := cfg.AIMaxRetries
 	if retries < 1 {

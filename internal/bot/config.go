@@ -34,15 +34,15 @@ type Config struct {
 	AITimeout        int    `json:"AI_TIMEOUT" env:"AI_TIMEOUT" label:"请求超时（秒）" group:"AI 提取"`
 	AIMaxRetries     int    `json:"AI_MAX_RETRIES" env:"AI_MAX_RETRIES" label:"每模型最大尝试次数" group:"AI 提取"`
 	AIContentLimit   int    `json:"AI_CONTENT_LIMIT" env:"AI_CONTENT_LIMIT" label:"正文字符上限" group:"AI 提取"`
-	AIProxyMode      string `json:"AI_PROXY_MODE" env:"AI_PROXY_MODE" label:"AI 出口方式 direct/follow/pinned" group:"AI 提取"`
-	AIProxyID        string `json:"AI_PROXY_ID" env:"AI_PROXY_ID" label:"AI 指定出口 ID（pinned 时）" group:"AI 提取"`
+	AIProxyMode      string `json:"AI_PROXY_MODE" env:"AI_PROXY_MODE"` // 固定 follow，不在后台显示
+	AIProxyID        string `json:"AI_PROXY_ID" env:"AI_PROXY_ID"`
 
 	// Telegram
 	TGBotToken          string `json:"TG_BOT_TOKEN" env:"TG_BOT_TOKEN" label:"Bot Token" group:"Telegram 推送" secret:"true"`
 	TGChatID            string `json:"TG_CHAT_ID" env:"TG_CHAT_ID" label:"Chat ID（频道/群组/用户）" group:"Telegram 推送"`
 	TGDisableWebPreview bool   `json:"TG_DISABLE_WEB_PREVIEW" env:"TG_DISABLE_WEB_PREVIEW" label:"禁用链接预览" group:"Telegram 推送"`
-	TGProxyMode         string `json:"TG_PROXY_MODE" env:"TG_PROXY_MODE" label:"TG 出口方式 direct/follow/pinned" group:"Telegram 推送"`
-	TGProxyID           string `json:"TG_PROXY_ID" env:"TG_PROXY_ID" label:"TG 指定出口 ID（pinned 时）" group:"Telegram 推送"`
+	TGProxyMode         string `json:"TG_PROXY_MODE" env:"TG_PROXY_MODE"` // 固定 follow，不在后台显示
+	TGProxyID           string `json:"TG_PROXY_ID" env:"TG_PROXY_ID"`
 
 	// 扫描（以下 4 项不在后台显示，仅环境变量/config.json 可配，默认 Offers/auto/2页）
 	LETOffersURL        string `json:"LET_OFFERS_URL" env:"LET_OFFERS_URL"`
@@ -94,9 +94,9 @@ func defaultConfig() *Config {
 		AITimeout:           60,
 		AIMaxRetries:        2,
 		AIContentLimit:      6000,
-		AIProxyMode:         "direct",
+		AIProxyMode:         "follow",
 		TGDisableWebPreview: true,
-		TGProxyMode:         "direct",
+		TGProxyMode:         "follow",
 		LETOffersURL:        "https://lowendtalk.com/categories/offers",
 		FeedMode:            "auto",
 		LETMaxPages:         2,

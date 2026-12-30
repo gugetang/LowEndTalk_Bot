@@ -70,6 +70,14 @@ func TestAdminLoginAndExitsFlow(t *testing.T) {
 		!strings.Contains(body, `id="exits"`) {
 		t.Fatalf("扫描设置应含出口代理分区: %d", rec.Code)
 	}
+	for _, f := range LoadConfig().EditableFields() {
+		switch f.Key {
+		case "AI_PROXY_MODE", "AI_PROXY_ID", "TG_PROXY_MODE", "TG_PROXY_ID",
+			"EXIT_STRATEGY", "EXIT_PINNED_ID", "EXIT_HEALTH_INTERVAL",
+			"EXIT_HEALTH_TIMEOUT", "EXIT_IP_CHECK_URL", "EXIT_LET_CHECK_URL":
+			t.Fatalf("后台不应显示字段 %s", f.Key)
+		}
+	}
 	for _, hidden := range []string{"出口策略", "direct_first", "pinned 指定出口",
 		"自动健康检测间隔", "健康检测超时", "出口 IP 查询接口", "健康检测 LET 地址"} {
 		if strings.Contains(body, hidden) {

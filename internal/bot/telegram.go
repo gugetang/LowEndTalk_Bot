@@ -108,7 +108,7 @@ func FormatMessage(post Post, info *OfferInfo) string {
 	return b.String()
 }
 
-// SendTelegram 通过 Bot API sendMessage 推送，出口方式由 TG_PROXY_MODE 决定。
+// SendTelegram 通过 Bot API sendMessage 推送，固定跟随扫描出口。
 func SendTelegram(ctx context.Context, cfg *Config, em *ExitManager, text string) error {
 	if cfg.TGBotToken == "" || cfg.TGChatID == "" {
 		return fmt.Errorf("未配置 TG_BOT_TOKEN / TG_CHAT_ID")
@@ -120,7 +120,7 @@ func SendTelegram(ctx context.Context, cfg *Config, em *ExitManager, text string
 		"disable_web_page_preview": cfg.TGDisableWebPreview,
 	})
 	apiURL := "https://api.telegram.org/bot" + cfg.TGBotToken + "/sendMessage"
-	cands := em.ProxyCandidates(cfg.TGProxyMode, cfg.TGProxyID)
+	cands := em.ProxyCandidates("follow", "") // 固定跟随扫描出口
 	status, body, _, err := em.DoWithCandidates(cands, 30*time.Second, func() (*http.Request, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL, bytes.NewReader(payload))
 		if err != nil {
