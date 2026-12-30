@@ -58,10 +58,20 @@ func TestAdminLoginAndExitsFlow(t *testing.T) {
 		return rec
 	}
 
-	// 出口页可打开
+	// 旧出口页重定向到扫描设置锚点，导航无出口管理项
 	rec = authed("GET", "/exits", nil)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "出口管理") {
-		t.Fatalf("出口页打开失败: %d", rec.Code)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/settings/scan#exits" {
+		t.Fatalf("旧出口页应重定向扫描设置，得到 %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	rec = authed("GET", "/settings/scan", nil)
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, "出口策略") ||
+		!strings.Contains(body, "出口列表") || !strings.Contains(body, "新增出口") ||
+		!strings.Contains(body, `id="exits"`) {
+		t.Fatalf("扫描设置应含出口管理分区: %d", rec.Code)
+	}
+	if strings.Contains(body, `href="/exits"`) {
+		t.Fatal("导航不应再有出口管理项")
 	}
 
 	// 新增出口并持久化到 config.json

@@ -1,7 +1,7 @@
 package bot
 
 // 网页后台：账号密码登录（签名 session cookie），左侧导航
-// （仪表盘 / 出口管理 / AI 设置 / Telegram / 扫描设置 / 日志），
+// （仪表盘 / AI 设置 / Telegram / 扫描设置（含出口管理）/ 日志），
 // 冷灰蓝单色主题。默认端口 2918。作者：Alilang
 
 import (
@@ -49,17 +49,19 @@ func NewAdminHandler() http.Handler {
 	mux.HandleFunc("POST /login", handleLogin)
 	mux.HandleFunc("POST /logout", requireAuth(handleLogout))
 	mux.HandleFunc("GET /{$}", requireAuth(handleDashboard))
-	mux.HandleFunc("GET /settings", requireAuth(settingsPage("scan", []string{"扫描", "出口策略"})))
+	mux.HandleFunc("GET /settings", requireAuth(settingsPage("scan", []string{"扫描"})))
 	mux.HandleFunc("POST /settings", requireAuth(handleSettingsSave))
 	mux.HandleFunc("GET /settings/ai", requireAuth(settingsPage("ai", []string{"AI 提取"})))
 	mux.HandleFunc("POST /settings/ai", requireAuth(handleSettingsSave))
 	mux.HandleFunc("GET /settings/telegram", requireAuth(settingsPage("telegram", []string{"Telegram 推送"})))
 	mux.HandleFunc("POST /settings/telegram", requireAuth(handleSettingsSave))
-	mux.HandleFunc("GET /settings/scan", requireAuth(settingsPage("scan", []string{"扫描", "出口策略"})))
+	mux.HandleFunc("GET /settings/scan", requireAuth(settingsPage("scan", []string{"扫描"})))
 	mux.HandleFunc("POST /settings/scan", requireAuth(handleSettingsSave))
 	mux.HandleFunc("GET /logs", requireAuth(handleLogsPage))
 	mux.HandleFunc("GET /api/logs", requireAuth(handleAPILogs))
-	mux.HandleFunc("GET /exits", requireAuth(handleExitsPage))
+	mux.HandleFunc("GET /exits", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/settings/scan#exits", http.StatusSeeOther)
+	}))
 	mux.HandleFunc("POST /exits/add", requireAuth(handleExitAdd))
 	mux.HandleFunc("POST /exits/update", requireAuth(handleExitUpdate))
 	mux.HandleFunc("POST /exits/delete", requireAuth(handleExitDelete))
@@ -377,6 +379,9 @@ func settingsPage(active string, groups []string) http.HandlerFunc {
 		b.WriteString(`<div class="card save-bar"><button class="primary" type="submit">保存设置</button>
 <p class="muted">保存到 data/config.json，优先于环境变量；engine 下一轮扫描自动生效。
 后台账号密码仅由环境变量 ADMIN_USERNAME / ADMIN_PASSWORD 控制。</p></div></form>`)
+		if active == "scan" {
+			b.WriteString(exitsSectionHTML(cfg))
+		}
 		renderPage(w, settingsTitles[active], active, b.String())
 	}
 }
@@ -640,11 +645,11 @@ func handleSettingsSave(w http.ResponseWriter, r *http.Request) {
 
 // --- 出口管理 ---
 
-func handleExitsPage(w http.ResponseWriter, r *http.Request) {
-	cfg := LoadConfig()
+// exitsSectionHTML 出口管理分区（整合在扫描设置页）：策略 + 列表 + 新增。
+func exitsSectionHTML(cfg *Config) string {
 	state := LoadState()
 	var b strings.Builder
-	b.WriteString(flashHTML(r))
+	b.WriteString(`<div id="exits"></div>`)
 
 	// 策略表单
 	b.WriteString(`<div class="card"><h2>出口策略</h2>
@@ -676,6 +681,10 @@ func handleExitsPage(w http.ResponseWriter, r *http.Request) {
 	b.WriteString(`</select></label>
 <label>自动健康检测间隔（秒，0=关）<input name="EXIT_HEALTH_INTERVAL" type="number" value="` +
 		strconv.Itoa(cfg.ExitHealthInterval) + `"></label>
+<label>健康检测超时（秒）<input name="EXIT_HEALTH_TIMEOUT" type="number" value="` +
+		strconv.Itoa(cfg.ExitHealthTimeout) + `"></label>
+<label>出口 IP 查询接口<input name="EXIT_IP_CHECK_URL" value="` + esc(cfg.ExitIPCheckURL) + `"></label>
+<label>健康检测 LET 地址<input name="EXIT_LET_CHECK_URL" value="` + esc(cfg.ExitLETCheckURL) + `"></label>
 </div><div class="actions">
 <button class="primary" type="submit">保存策略</button>
 </div></form>
@@ -709,7 +718,7 @@ func handleExitsPage(w http.ResponseWriter, r *http.Request) {
 <label class="check"><input type="checkbox" name="enabled" checked><span>启用</span></label>
 </div><div class="actions"><button class="primary" type="submit">添加出口</button></div>
 </form></div>`)
-	renderPage(w, "出口管理", "exits", b.String())
+	return b.String()
 }
 
 func exitRowHTML(e Exit, health *HealthResult) string {
@@ -812,7 +821,7 @@ func handleExitAdd(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 	proxyURL, err := ValidateProxyURL(r.FormValue("url"))
 	if err != nil {
-		redirectMsg(w, r, "/exits", "添加失败: "+err.Error())
+		redirectMsg(w, r, "/settings/scan#exits", "添加失败: "+err.Error())
 		return
 	}
 	exits := append(cfg.Exits, Exit{
@@ -822,10 +831,10 @@ func handleExitAdd(w http.ResponseWriter, r *http.Request) {
 		Enabled: r.FormValue("enabled") != "",
 	})
 	if err := saveExits(exits); err != nil {
-		redirectMsg(w, r, "/exits", "保存失败: "+err.Error())
+		redirectMsg(w, r, "/settings/scan#exits", "保存失败: "+err.Error())
 		return
 	}
-	redirectMsg(w, r, "/exits", "出口已添加")
+	redirectMsg(w, r, "/settings/scan#exits", "出口已添加")
 }
 
 func handleExitUpdate(w http.ResponseWriter, r *http.Request) {
@@ -839,7 +848,7 @@ func handleExitUpdate(w http.ResponseWriter, r *http.Request) {
 		if raw := strings.TrimSpace(r.FormValue("url")); raw != "" {
 			proxyURL, err := ValidateProxyURL(raw)
 			if err != nil {
-				redirectMsg(w, r, "/exits", "更新失败: "+err.Error())
+				redirectMsg(w, r, "/settings/scan#exits", "更新失败: "+err.Error())
 				return
 			}
 			cfg.Exits[i].URL = proxyURL
@@ -847,13 +856,13 @@ func handleExitUpdate(w http.ResponseWriter, r *http.Request) {
 		cfg.Exits[i].Note = strings.TrimSpace(r.FormValue("note"))
 		cfg.Exits[i].Enabled = r.FormValue("enabled") != ""
 		if err := saveExits(cfg.Exits); err != nil {
-			redirectMsg(w, r, "/exits", "保存失败: "+err.Error())
+			redirectMsg(w, r, "/settings/scan#exits", "保存失败: "+err.Error())
 			return
 		}
-		redirectMsg(w, r, "/exits", "出口已更新")
+		redirectMsg(w, r, "/settings/scan#exits", "出口已更新")
 		return
 	}
-	redirectMsg(w, r, "/exits", "出口不存在")
+	redirectMsg(w, r, "/settings/scan#exits", "出口不存在")
 }
 
 func handleExitDelete(w http.ResponseWriter, r *http.Request) {
@@ -867,10 +876,10 @@ func handleExitDelete(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := saveExits(exits); err != nil {
-		redirectMsg(w, r, "/exits", "删除失败: "+err.Error())
+		redirectMsg(w, r, "/settings/scan#exits", "删除失败: "+err.Error())
 		return
 	}
-	redirectMsg(w, r, "/exits", "出口已删除")
+	redirectMsg(w, r, "/settings/scan#exits", "出口已删除")
 }
 
 func handleExitToggle(w http.ResponseWriter, r *http.Request) {
@@ -883,10 +892,10 @@ func handleExitToggle(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := saveExits(cfg.Exits); err != nil {
-		redirectMsg(w, r, "/exits", "保存失败: "+err.Error())
+		redirectMsg(w, r, "/settings/scan#exits", "保存失败: "+err.Error())
 		return
 	}
-	redirectMsg(w, r, "/exits", "出口状态已切换")
+	redirectMsg(w, r, "/settings/scan#exits", "出口状态已切换")
 }
 
 func handleExitTest(w http.ResponseWriter, r *http.Request) {
@@ -900,14 +909,14 @@ func handleExitTest(w http.ResponseWriter, r *http.Request) {
 		if e := cfg.FindExit(id); e != nil {
 			result := em.CheckExitHealth(ctx, *e)
 			state.SetHealth(id, result)
-			redirectMsg(w, r, "/exits", "出口 "+id+" 检测完成")
+			redirectMsg(w, r, "/settings/scan#exits", "出口 "+id+" 检测完成")
 			return
 		}
-		redirectMsg(w, r, "/exits", "出口不存在")
+		redirectMsg(w, r, "/settings/scan#exits", "出口不存在")
 		return
 	}
 	em.CheckAllHealth(ctx)
-	redirectMsg(w, r, "/exits", "全部出口检测完成")
+	redirectMsg(w, r, "/settings/scan#exits", "全部出口检测完成")
 }
 
 func handleStrategySave(w http.ResponseWriter, r *http.Request) {
@@ -919,11 +928,20 @@ func handleStrategySave(w http.ResponseWriter, r *http.Request) {
 	if n, err := strconv.Atoi(r.FormValue("EXIT_HEALTH_INTERVAL")); err == nil {
 		updates["EXIT_HEALTH_INTERVAL"] = n
 	}
+	if n, err := strconv.Atoi(r.FormValue("EXIT_HEALTH_TIMEOUT")); err == nil {
+		updates["EXIT_HEALTH_TIMEOUT"] = n
+	}
+	if v := strings.TrimSpace(r.FormValue("EXIT_IP_CHECK_URL")); v != "" {
+		updates["EXIT_IP_CHECK_URL"] = v
+	}
+	if v := strings.TrimSpace(r.FormValue("EXIT_LET_CHECK_URL")); v != "" {
+		updates["EXIT_LET_CHECK_URL"] = v
+	}
 	if err := SaveConfigUpdates(updates); err != nil {
-		redirectMsg(w, r, "/exits", "保存失败: "+err.Error())
+		redirectMsg(w, r, "/settings/scan#exits", "保存失败: "+err.Error())
 		return
 	}
-	redirectMsg(w, r, "/exits", "策略已保存")
+	redirectMsg(w, r, "/settings/scan#exits", "策略已保存")
 }
 
 // --- 页面骨架 ---
@@ -957,12 +975,16 @@ func flashHTML(r *http.Request) string {
 }
 
 func redirectMsg(w http.ResponseWriter, r *http.Request, path, msg string) {
-	http.Redirect(w, r, path+"?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+	if i := strings.Index(path, "#"); i >= 0 {
+		path = path[:i] + "?msg=" + url.QueryEscape(msg) + path[i:]
+	} else {
+		path += "?msg=" + url.QueryEscape(msg)
+	}
+	http.Redirect(w, r, path, http.StatusSeeOther)
 }
 
 var navItems = []struct{ key, label, href string }{
 	{"dashboard", "仪表盘", "/"},
-	{"exits", "出口管理", "/exits"},
 	{"ai", "AI 设置", "/settings/ai"},
 	{"telegram", "Telegram", "/settings/telegram"},
 	{"scan", "扫描设置", "/settings/scan"},
