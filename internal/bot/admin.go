@@ -945,6 +945,8 @@ func redirectMsg(w http.ResponseWriter, r *http.Request, path, msg string) {
 	http.Redirect(w, r, path, http.StatusSeeOther)
 }
 
+const projectFooterHTML = `<footer class="project-footer">© 2026 Alilang · <a href="https://github.com/gugetang/LowEndTalk_Bot" target="_blank" rel="noopener noreferrer">LowEndTalk_Bot</a></footer>`
+
 var navItems = []struct{ key, label, href string }{
 	{"dashboard", "仪表盘", "/"},
 	{"ai", "AI 设置", "/settings/ai"},
@@ -976,9 +978,8 @@ func renderPage(w http.ResponseWriter, title, active, body string) {
 <nav>%s</nav>
 <div class="side-theme"><button type="button" class="theme-btn" onclick="toggleTheme()" aria-label="切换深色浅色">☀️ 浅色</button></div>
 <form method="post" action="/logout" class="logout"><button type="submit">退出登录</button></form>
-<div class="side-foot">作者 Alilang</div>
 </aside>
-<main><h1 class="page-title">%s</h1>%s</main>
+<main><h1 class="page-title">%s</h1>%s`+projectFooterHTML+`</main>
 </body></html>`, esc(title), adminCSS, nav.String(), esc(title), body)
 }
 
@@ -989,7 +990,7 @@ func renderLogin(w http.ResponseWriter, body string) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>登录 - LowEndTalk_Bot</title>
 <script>(function(){var t=localStorage.getItem('let-theme');if(t!=='dark'&&t!=='light'){t=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'}document.documentElement.dataset.theme=t})();function toggleTheme(){var t=document.documentElement.dataset.theme==='light'?'dark':'light';document.documentElement.dataset.theme=t;localStorage.setItem('let-theme',t);document.querySelectorAll('.theme-btn').forEach(function(b){b.textContent=t==='light'?'🌙 深色':'☀️ 浅色'})}document.addEventListener('DOMContentLoaded',function(){var t=document.documentElement.dataset.theme;document.querySelectorAll('.theme-btn').forEach(function(b){b.textContent=t==='light'?'🌙 深色':'☀️ 浅色'})})</script>
-<style>%s</style></head><body class="login-page"><div class="login-theme"><button type="button" class="theme-btn" onclick="toggleTheme()" aria-label="切换深色浅色">☀️ 浅色</button></div>%s</body></html>`, adminCSS, body)
+<style>%s</style></head><body class="login-page"><div class="login-theme"><button type="button" class="theme-btn" onclick="toggleTheme()" aria-label="切换深色浅色">☀️ 浅色</button></div><div class="login-wrap">%s`+projectFooterHTML+`</div></body></html>`, adminCSS, body)
 }
 
 // 冷灰蓝单色主题：深灰蓝背景、几乎无彩色，仅状态点用绿/红。
@@ -1016,7 +1017,9 @@ h2{font-size:15px;margin:0 0 14px;font-weight:600;color:var(--text-head)}
 .sidebar nav a.active{background:var(--active);color:var(--text-strong);border-left-color:var(--accent)}
 .sidebar .logout{margin:auto 20px 0}
 .sidebar .logout button{width:100%}
-.side-foot{color:var(--faint);font-size:12px;padding:14px 20px 0}
+.project-footer{color:var(--faint);font-size:12px;margin-top:28px;padding-top:14px;border-top:1px solid var(--border-soft)}
+.project-footer a{color:var(--muted)}
+.project-footer a:hover{color:var(--link)}
 .topbar{display:none}
 .theme-btn{padding:5px 12px;font-size:12px;white-space:nowrap}
 .topbar .theme-btn{margin-left:auto}
@@ -1089,7 +1092,9 @@ details summary{cursor:pointer;color:var(--muted);font-size:12px;padding:2px 0}
 .logbox{background:var(--log-bg);border:1px solid var(--border);border-radius:6px;padding:12px 14px;margin:0;max-height:480px;overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.55;color:var(--log-text);white-space:pre-wrap;word-break:break-all}
 /* 登录 */
 .login-page{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:16px}
-.login-card{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:28px;width:100%;max-width:360px}
+.login-wrap{width:100%;max-width:360px}
+.login-card{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:28px;width:100%}
+.login-wrap .project-footer{margin-top:14px;padding-top:0;border-top:none;text-align:center}
 /* 手机端 */
 @media (max-width:820px){
   .topbar{display:flex;align-items:center;gap:12px;position:fixed;inset:0 0 auto 0;height:50px;background:var(--sidebar);border-bottom:1px solid var(--border);padding:0 14px;z-index:40}

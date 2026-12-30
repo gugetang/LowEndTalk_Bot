@@ -133,6 +133,25 @@ func TestAdminLoginAndExitsFlow(t *testing.T) {
 	}
 }
 
+func TestProjectFooterOnAdminAndLogin(t *testing.T) {
+	for name, render := range map[string]func(http.ResponseWriter){
+		"admin": func(w http.ResponseWriter) { renderPage(w, "仪表盘", "dashboard", "<p>内容</p>") },
+		"login": func(w http.ResponseWriter) { renderLogin(w, `<div class="login-card">登录</div>`) },
+	} {
+		rec := httptest.NewRecorder()
+		render(rec)
+		body := rec.Body.String()
+		for _, want := range []string{
+			`© 2026 Alilang · <a href="https://github.com/gugetang/LowEndTalk_Bot" target="_blank" rel="noopener noreferrer">LowEndTalk_Bot</a>`,
+			`class="project-footer"`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s 页应包含页脚 %s", name, want)
+			}
+		}
+	}
+}
+
 func TestAIPresetSelectFieldHTML(t *testing.T) {
 	// 接口地址：真 select + 全部预设 + 自定义，同步脚本只输出一次
 	base := fieldHTML(FieldMeta{Key: "AI_BASE_URL", Label: "接口地址", Kind: "string", Value: "https://api.openai.com/v1"})
