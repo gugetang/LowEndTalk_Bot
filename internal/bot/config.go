@@ -44,11 +44,11 @@ type Config struct {
 	TGProxyMode         string `json:"TG_PROXY_MODE" env:"TG_PROXY_MODE" label:"TG 出口方式 direct/follow/pinned" group:"Telegram 推送"`
 	TGProxyID           string `json:"TG_PROXY_ID" env:"TG_PROXY_ID" label:"TG 指定出口 ID（pinned 时）" group:"Telegram 推送"`
 
-	// 扫描
-	LETOffersURL        string `json:"LET_OFFERS_URL" env:"LET_OFFERS_URL" label:"Offers 列表页地址" group:"扫描"`
-	LETCategories       string `json:"LET_CATEGORIES" env:"LET_CATEGORIES" label:"分类页地址（逗号分隔，留空用 Offers）" group:"扫描"`
-	FeedMode            string `json:"FEED_MODE" env:"FEED_MODE" label:"数据源 auto/feed/html" group:"扫描"`
-	LETMaxPages         int    `json:"LET_MAX_PAGES" env:"LET_MAX_PAGES" label:"每分类最多翻页数（默认2，最大5，0/1=只第一页）" group:"扫描"`
+	// 扫描（以下 4 项不在后台显示，仅环境变量/config.json 可配，默认 Offers/auto/2页）
+	LETOffersURL        string `json:"LET_OFFERS_URL" env:"LET_OFFERS_URL"`
+	LETCategories       string `json:"LET_CATEGORIES" env:"LET_CATEGORIES"`
+	FeedMode            string `json:"FEED_MODE" env:"FEED_MODE"`
+	LETMaxPages         int    `json:"LET_MAX_PAGES" env:"LET_MAX_PAGES"`
 	PostLookbackDays    int    `json:"POST_LOOKBACK_DAYS" env:"POST_LOOKBACK_DAYS" label:"只处理最近 N 天帖子" group:"扫描"`
 	ScanIntervalMin     int    `json:"SCAN_INTERVAL_MIN" env:"SCAN_INTERVAL_MIN" label:"扫描间隔下限（秒）" group:"扫描"`
 	ScanIntervalMax     int    `json:"SCAN_INTERVAL_MAX" env:"SCAN_INTERVAL_MAX" label:"扫描间隔上限（秒）" group:"扫描"`

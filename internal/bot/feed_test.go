@@ -113,11 +113,17 @@ func TestConfigCategoriesAndClamps(t *testing.T) {
 	for _, field := range defaultConfig().EditableFields() {
 		keys[field.Key] = true
 	}
-	for _, key := range []string{"LET_CATEGORIES", "FEED_MODE", "LET_MAX_PAGES",
+	for _, key := range []string{
 		"FETCH_DELAY_MIN_MS", "FETCH_DELAY_MAX_MS", "DETAIL_CONCURRENCY",
 		"REPUSH_ON_EDIT", "SKIP_NON_OFFER"} {
 		if !keys[key] {
 			t.Errorf("配置 %s 未出现在后台字段", key)
+		}
+	}
+	// 以下 4 项不在后台显示（仅 env/config.json 可配）
+	for _, key := range []string{"LET_OFFERS_URL", "LET_CATEGORIES", "FEED_MODE", "LET_MAX_PAGES"} {
+		if keys[key] {
+			t.Errorf("配置 %s 不应出现在后台字段", key)
 		}
 	}
 }
