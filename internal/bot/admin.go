@@ -649,12 +649,10 @@ func exitsSectionHTML(cfg *Config) string {
 		for _, e := range cfg.Exits {
 			b.WriteString(exitRowHTML(e, state.HealthOf(e.ID)))
 		}
-		b.WriteString(`</table></div>
-<div class="actions"><form method="post" action="/exits/test" class="inline">
-<button type="submit">一键测试全部出口</button></form></div>`)
+		b.WriteString(`</table></div>`)
 	}
 	b.WriteString(`</div>
-<div class="actions"><button type="button" id="add-exit-btn"
+<div class="actions actions-right"><button type="button" id="add-exit-btn"
 onclick="var f=document.getElementById('add-exit-form');var open=f.style.display!=='none';f.style.display=open?'none':'block';this.textContent=open?'添加出口':'收起'">添加出口</button></div>
 <form method="post" action="/exits/add" id="add-exit-form" style="display:none"><div class="form-grid">
 <label>名称/备注<input name="note" placeholder="如 香港节点"></label>
@@ -1039,6 +1037,7 @@ button.danger{color:var(--err)}
 button.block{width:100%;margin-top:14px;padding:10px}
 form.inline{display:inline-block;margin-right:6px}
 .actions{margin:12px 0 2px;display:flex;gap:8px;flex-wrap:wrap}
+.actions-right{justify-content:flex-end}
 .save-bar{display:flex;align-items:center;gap:18px}
 .save-bar p{margin:0}
 .flash{background:var(--hover);border:1px solid var(--input-border);border-left:3px solid var(--focus);padding:10px 14px;border-radius:6px;margin:0 0 16px}
