@@ -67,7 +67,7 @@ func TestFormatMessageEscapeAndHiddenLinks(t *testing.T) {
 		t.Errorf("/64 未防跳转: %s", msg)
 	}
 	// 字段齐全
-	for _, want := range []string{"商家：ExampleHost", "套餐：", "价格：$12/年", "优惠码：", "风险提示"} {
+	for _, want := range []string{"🔥 <b>", "套餐：", "价格：$12/年", "优惠码：<code>", "风险提示"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("消息缺少 %q: %s", want, msg)
 		}

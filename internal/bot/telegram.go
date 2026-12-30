@@ -79,35 +79,52 @@ func buildMessage(post Post, info *OfferInfo, summary string) string {
 		title = info.Title // translate 模式的中文标题
 	}
 	var b strings.Builder
-	b.WriteString("<b>" + escapeText(title) + "</b>\n")
+	b.WriteString("🔥 <b>" + escapeText(title) + "</b>\n")
+	// 卡片分行：一行一个字段，提取到才显示
 	fields := []struct{ label, value string }{
-		{"商家", info.Merchant},
-		{"套餐", info.Plan},
-		{"价格", info.Price},
-		{"优惠码", info.Coupon},
+		{"CPU", info.CPU},
+		{"内存", info.RAM},
+		{"存储", info.Disk},
+		{"网络", info.Network},
+		{"虚拟化", info.Virt},
+		{"IPv4", info.IPv4},
+		{"地点", info.Location},
+		{"附加", info.Extras},
 	}
+	shown := false
 	for _, f := range fields {
 		if strings.TrimSpace(f.value) != "" {
 			b.WriteString("\n" + f.label + "：" + escapeText(f.value))
+			shown = true
 		}
 	}
-	if strings.TrimSpace(summary) != "" {
-		b.WriteString("\n\n" + escapeText(summary))
+	if !shown && strings.TrimSpace(info.Plan) != "" {
+		b.WriteString("\n套餐：" + escapeText(info.Plan))
 	}
-	if strings.TrimSpace(info.Risk) != "" {
-		b.WriteString("\n\n⚠️ 风险提示：" + escapeText(info.Risk))
+	if strings.TrimSpace(info.Price) != "" {
+		b.WriteString("\n价格：" + escapeText(info.Price))
+	}
+	if strings.TrimSpace(info.Coupon) != "" {
+		b.WriteString("\n优惠码：<code>" + escapeText(strings.TrimSpace(info.Coupon)) + "</code>")
 	}
 	var links []string
 	if validHTTPURL(info.OrderURL) {
-		links = append(links, fmt.Sprintf(`<a href="%s">订购</a>`,
+		links = append(links, fmt.Sprintf(`🛒 <a href="%s">订购</a>`,
 			html.EscapeString(strings.TrimSpace(info.OrderURL))))
 	}
 	if validHTTPURL(post.URL) {
-		links = append(links, fmt.Sprintf(`<a href="%s">讨论原文</a>`,
+		links = append(links, fmt.Sprintf(`📄 <a href="%s">讨论原文</a>`,
 			html.EscapeString(post.URL)))
 	}
 	if len(links) > 0 {
-		b.WriteString("\n\n" + strings.Join(links, " · "))
+		b.WriteString("\n" + strings.Join(links, " · "))
+	}
+	// 正文摘要放最后并限长，避免刷屏
+	if s := strings.TrimSpace(summary); s != "" {
+		b.WriteString("\n\n" + escapeText(truncateRunes(s, 300)))
+	}
+	if strings.TrimSpace(info.Risk) != "" {
+		b.WriteString("\n⚠️ 风险提示：" + escapeText(info.Risk))
 	}
 	return b.String()
 }

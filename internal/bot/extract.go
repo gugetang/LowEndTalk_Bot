@@ -19,7 +19,7 @@ var (
 	notRecurringRe    = regexp.MustCompile(`(?i)not recurring|first (?:payment|term|year) only|renewals? (?:are )?billed at (?:the )?regular`)
 
 	cpuCoresRe     = regexp.MustCompile(`(?i)(\d+)\s*(?:x\s*)?(?:vcpu|vcore|cpu\s*cores?|cores?)\b`)
-	cpuModelRe     = regexp.MustCompile(`(?i)(?:AMD\s+)?(?:EPYC\s*(?:\d{4}\w*|Milan|Genoa|Rome|Turin)|Ryzen\s*(?:[3579]\s*)?\d{4}X?(?:3D)?|Xeon\s*(?:Gold|Silver|Platinum|Bronze)?\s*[A-Z]?\d?-?\d{4}\w*|Core\s*i[3579][-\s]?\d{4}\w*)`)
+	cpuModelRe     = regexp.MustCompile(`(?i)(?:AMD\s+)?(?:EPYC(?:\s*(?:\d{4}\w*|Milan|Genoa|Rome|Turin))?|Ryzen\s*(?:[3579]\s*)?\d{4}X?(?:3D)?|Xeon\s*(?:Gold|Silver|Platinum|Bronze)?\s*[A-Z]?\d?-?\d{4}\w*|Core\s*i[3579][-\s]?\d{4}\w*)`)
 	dedicatedCPURe = regexp.MustCompile(`(?i)dedicated\s+(?:cpu|v?cores?)|100%\s*cpu`)
 
 	ramRe  = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*(GB|MB)\s*(?:RAM|memory|DDR\d)\b`)
@@ -89,6 +89,87 @@ func extractKeywords(info *OfferInfo, title, text string) {
 	if info.Plan == "" {
 		info.Plan = extractPlan(title, text)
 	}
+	// 卡片分行字段（提取到才显示）
+	full2 := title + "\n" + text
+	if info.CPU == "" {
+		info.CPU = extractCPUFrom(title, text)
+	}
+	if info.RAM == "" {
+		info.RAM = strings.Replace(extractRAM(full2), "GB RAM", " GB", 1)
+		info.RAM = strings.Replace(info.RAM, "MB RAM", " MB", 1)
+	}
+	if info.Disk == "" {
+		info.Disk = spaceUnit(extractDisk(full2))
+	}
+	if info.Network == "" {
+		info.Network = extractBandwidth(full2)
+	}
+	if info.Virt == "" {
+		if m := virtRe.FindString(full2); m != "" {
+			info.Virt = strings.ToUpper(m[:1]) + m[1:]
+		}
+	}
+	if info.IPv4 == "" {
+		info.IPv4 = extractIPv4(full2)
+	}
+	if info.Location == "" {
+		info.Location = chineseLocation(extractLocation(full2))
+	}
+	if info.Extras == "" {
+		info.Extras = strings.Join(extractExtras(full2), " · ")
+	}
+}
+
+// spaceUnit "20GB NVMe" -> "20 GB NVMe"
+func spaceUnit(s string) string {
+	s = strings.Replace(s, "GB ", " GB ", 1)
+	s = strings.Replace(s, "TB ", " TB ", 1)
+	return s
+}
+
+// extractIPv4 提取 IPv4 数量（含 IPv6 标注）。
+func extractIPv4(text string) string {
+	if m := ipv4OfferRe.FindStringSubmatch(text); m != nil {
+		n := "1个"
+		if m[1] != "" {
+			n = m[1] + "个"
+		}
+		if ipv6OfferRe.MatchString(text) {
+			n += " + IPv6"
+		}
+		return n
+	}
+	if ipv6OfferRe.MatchString(text) {
+		return "IPv6"
+	}
+	return ""
+}
+
+var locationChinese = map[string]string{
+	"France": "法国", "Canada": "加拿大", "Germany": "德国", "Netherlands": "荷兰",
+	"United Kingdom": "英国", "UK": "英国", "Japan": "日本", "Korea": "韩国",
+	"Australia": "澳大利亚", "Spain": "西班牙", "Italy": "意大利", "Switzerland": "瑞士",
+	"Sweden": "瑞典", "Norway": "挪威", "Denmark": "丹麦", "Finland": "芬兰",
+	"Ireland": "爱尔兰", "Belgium": "比利时", "Austria": "奥地利", "Poland": "波兰",
+	"Romania": "罗马尼亚", "Bulgaria": "保加利亚", "Turkey": "土耳其", "India": "印度",
+	"Frankfurt": "法兰克福", "Amsterdam": "阿姆斯特丹", "London": "伦敦", "Paris": "巴黎",
+	"Tokyo": "东京", "Singapore": "新加坡", "Hong Kong": "香港", "Los Angeles": "洛杉矶",
+	"New York": "纽约", "Toronto": "多伦多", "Montreal": "蒙特利尔", "Sydney": "悉尼",
+	"Seoul": "首尔", "Taipei": "台北", "Osaka": "大阪", "Istanbul": "伊斯坦布尔",
+}
+
+// chineseLocation 地点名转中文（未知保留英文）。
+func chineseLocation(loc string) string {
+	if loc == "" {
+		return ""
+	}
+	parts := strings.Split(loc, " / ")
+	for i, p := range parts {
+		if zh, ok := locationChinese[strings.TrimSpace(p)]; ok {
+			parts[i] = zh
+		}
+	}
+	return strings.Join(parts, " / ")
 }
 
 func extractPrice(text string) string {
@@ -151,7 +232,11 @@ func extractPlan(title, text string) string {
 	if m := virtRe.FindString(full); m != "" {
 		parts = append(parts, strings.ToUpper(m[:1])+m[1:])
 	}
-	if extras := extractExtras(full); len(extras) > 0 {
+	extras := extractExtras(full)
+	if ip := extractIPv4(full); ip != "" {
+		extras = append([]string{strings.NewReplacer("1个 + IPv6", "IPv4+IPv6", "1个", "IPv4").Replace(ip)}, extras...)
+	}
+	if len(extras) > 0 {
 		parts = append(parts, strings.Join(extras, " · "))
 	}
 	return strings.Join(parts, " / ")
@@ -420,18 +505,6 @@ func extractMerchant(title, author string) string {
 // 快照/备份 44%、付款 54%、面板 31%、退款 29%），提取到才显示。
 func extractExtras(text string) []string {
 	var extras []string
-	if m := ipv4OfferRe.FindStringSubmatch(text); m != nil {
-		if m[1] != "" && m[1] != "1" {
-			extras = append(extras, m[1]+"×IPv4")
-		} else {
-			extras = append(extras, "IPv4")
-		}
-		if ipv6OfferRe.MatchString(text) {
-			extras[len(extras)-1] += "+IPv6"
-		}
-	} else if ipv6OfferRe.MatchString(text) {
-		extras = append(extras, "IPv6")
-	}
 	if ddosRe.MatchString(text) {
 		extras = append(extras, "DDoS防护")
 	}

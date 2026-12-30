@@ -20,6 +20,14 @@ type OfferInfo struct {
 	IsOffer  bool   `json:"is_offer"` // 是否为具体优惠帖（求助/讨论为 false）
 	Merchant string `json:"merchant"`
 	Plan     string `json:"plan"`
+	CPU      string `json:"cpu"`
+	RAM      string `json:"ram"`
+	Disk     string `json:"disk"`
+	Network  string `json:"network"`
+	Virt     string `json:"virt"`
+	IPv4     string `json:"ipv4"`
+	Location string `json:"location"`
+	Extras   string `json:"extras"` // 附加字段（DDoS/快照/付款等），逗号分隔
 	Price    string `json:"price"`
 	Coupon   string `json:"coupon"`
 	OrderURL string `json:"order_url"`
@@ -34,7 +42,15 @@ const aiSystemPrompt = `你是一个 VPS 优惠线报编辑。根据用户给出
 {
   "is_offer": true 或 false。帖子是商家发布的具体套餐优惠（有套餐/价格/订购方式）填 true；求助帖（求推荐、looking for）、讨论帖、公告、无具体优惠的帖子填 false，其余字段可留空,
   "merchant": "商家名称",
-  "plan": "套餐配置（CPU/内存/硬盘/流量/带宽/机房位置等，简洁）",
+  "cpu": "CPU（核数+型号，如 1 vCore AMD EPYC），没有则空",
+  "ram": "内存（如 2 GB），没有则空",
+  "disk": "存储（如 20 GB NVMe），没有则空",
+  "network": "网络（带宽/流量，如 2 Gbps 不限流量），没有则空",
+  "virt": "虚拟化（KVM/OpenVZ 等），没有则空",
+  "ipv4": "IPv4（如 1个 / 1个+IPv6），没有则空",
+  "location": "地点（中文，如 法国 / 加拿大），没有则空",
+  "extras": "附加（DDoS防护、快照、退款、付款方式等，逗号分隔），没有则空",
+  "plan": "套餐配置一句话（兜底）",
   "price": "价格与周期（如 $12/年），含原价与折后价",
   "coupon": "优惠码，没有则为空字符串",
   "order_url": "购买/订购链接，从正文链接中选最像订购页的一个，没有则为空字符串",
