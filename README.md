@@ -25,43 +25,54 @@
 
 ## 部署
 
-镜像与二进制均支持多架构：`linux/amd64`、`linux/arm64`、`linux/arm/v7`（树莓派等）。
-五种部署方式任选其一，配置都是 `.env`（参考 `.env.example`，改 `ADMIN_PASSWORD`、`TG_BOT_TOKEN`、`TG_CHAT_ID`、`AI_*` 等），
-数据（`config.json` / `state.json`）存放在数据目录。打开后台：`http://服务器IP:2918`，用 `.env` 中的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 登录。
+镜像与二进制均支持多架构：`linux/amd64`、`linux/arm64`、`linux/arm/v7`（树莓派等），
+Docker 拉镜像时自动匹配本机架构。数据（`config.json` / `state.json`）存放在数据目录。
+打开后台：`http://服务器IP:2918`，用配置的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 登录。
 
-### 方式一：Docker Compose（双容器）
+### 方式一：Docker Compose（推荐）
 
-```bash
-cp .env.example .env
-docker compose up -d        # 拉多架构镜像 gugetang/lowendtalk_bot，自动匹配本机架构
-# 本地构建：docker compose up -d --build
+单服务单容器，engine（扫描推送）+ admin（网页后台）同进程。
+新建 `docker-compose.yml`，内容如下（与仓库根目录的 `docker-compose.yml` 一致）：
+
+```yaml
+services:
+  LowEndTalk_Bot:
+    image: ghcr.io/gugetang/lowendtalk_bot:latest
+    container_name: LowEndTalk_Bot
+    restart: unless-stopped
+    init: true
+    ports:
+      - "2918:2918"
+    environment:
+      # 管理后台账号（首次启动生效，改密码在后台或改这里后删 data/config.json）
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: "change-me"
+      # AI（OpenAI 兼容接口）
+      # AI_API_KEY: "sk-..."
+      # AI_BASE_URL: "https://api.openai.com/v1"
+      # AI_MODEL: "gpt-5.2"
+      # Telegram 推送
+      # TG_BOT_TOKEN: "123456:ABC..."
+      # TG_CHAT_ID: "@your_channel"
+      # 出口代理（可选，多个用逗号分隔；部署机 IP 被 Cloudflare 拦时填）
+      # EXIT_PROXIES: "socks5://user:pass@host:1080,http://host:8080"
+      TZ: Asia/Shanghai
+    volumes:
+      - ./data:/app/data
 ```
 
-双容器同镜像：
-
-| 容器 | command | 说明 |
-| --- | --- | --- |
-| `LowEndTalk_Bot` | `engine` | 定时扫描推送 |
-| `LowEndTalk_Bot_admin` | `admin` | 网页后台，端口 2918 |
-
-数据存放在 `./data` 卷中，两容器共享。镜像也发布在 GHCR：`ghcr.io/gugetang/lowendtalk_bot:latest`，把 compose 里 `image` 换掉即可。
-
-### 方式二：Docker 单容器
-
-engine + admin 同进程（`all` 命令），一个容器搞定：
+改好 `ADMIN_PASSWORD`，按需取消注释填 AI / Telegram / 出口代理（也可以启动后在后台里填），然后：
 
 ```bash
-cp .env.example .env
-docker compose -f docker-compose.single.yml up -d
-# 或纯 docker 命令：
-docker run -d --name LowEndTalk_Bot --restart unless-stopped \
-  --env-file .env -p 2918:2918 -v "$PWD/data:/app/data" \
-  gugetang/lowendtalk_bot:latest all
+docker compose up -d
 ```
 
-分开跑也可以：把最后的 `all` 换成 `engine` 或 `admin`，各起一个容器、共享同一 `data` 卷（等同方式一）。
+打开 `http://服务器IP:2918` 登录后台。升级：`docker compose pull && docker compose up -d`。
 
-### 方式三：二进制 + systemd（一键安装）
+备选：仓库另有 `docker-compose.single.yml`（`.env` 文件配置版，参考 `.env.example`），
+效果相同；纯 docker 命令或 engine/admin 分开跑见该文件与 `./lowendtalk_bot --help`。
+
+### 方式二：二进制 + systemd（一键安装）
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/gugetang/LowEndTalk_Bot/main/install.sh | sudo sh
@@ -90,7 +101,7 @@ set -a; . ./.env; set +a            # 把 .env 载入环境变量
 DATA_DIR=./data ./lowendtalk_bot all
 ```
 
-### 方式四：源码构建
+### 方式三：源码构建
 
 需要 Go 1.24+：
 
@@ -106,11 +117,10 @@ go test ./...                         # 运行测试
 交叉编译其他架构：`GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o lowendtalk_bot .`
 （armv7 用 `GOARCH=arm GOARM=7`）。
 
-### 方式五：1Panel / 宝塔等面板
+### 方式四：1Panel / 宝塔等面板
 
 面板里新建 Compose 项目（1Panel：容器 → 编排；宝塔：Docker → Compose），
-把仓库的 `docker-compose.yml`（或单容器版 `docker-compose.single.yml`）内容粘贴进去，
-同目录放好 `.env` 后启动即可，镜像会自动拉对应架构。
+把方式一的 compose 内容粘贴进去，改好 `ADMIN_PASSWORD` 后启动即可，镜像会自动拉对应架构。
 
 ### 发布流程（维护者）
 
@@ -118,10 +128,6 @@ go test ./...                         # 运行测试
 `linux/amd64,linux/arm64,linux/arm/v7` 多架构镜像推 GHCR
 （仓库 Secrets 配了 `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN` 时同时推 Docker Hub
 `gugetang/lowendtalk_bot`），并用 GoReleaser（`.goreleaser.yaml`）发布三架构二进制 + `checksums.txt`。
-
-> 注意：`.github/workflows/release.yml` 需仓库管理员在 GitHub 网页手动添加
-> （仓库页 Add file → Create new file，路径填 `.github/workflows/release.yml`，粘贴仓库内同名文件内容），
-> Muse 的 GitHub 应用没有 workflows 权限，推不上来。
 
 ## 出口配置说明
 
@@ -146,7 +152,7 @@ AI 接口与 Telegram 推送默认直连；如需走代理，在后台「AI 设�
 
 ## 配置优先级
 
-`data/config.json`（后台保存）> 环境变量（`.env`）> 默认值。全部配置项见 `.env.example`，每项均有注释。
+`data/config.json`（后台保存）> 环境变量（compose 的 `environment` 或 `.env`）> 默认值。全部配置项见 `.env.example`，每项均有注释。
 
 ## 数据文件
 
