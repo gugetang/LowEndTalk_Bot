@@ -395,6 +395,9 @@ func fieldHTML(f FieldMeta) string {
 			`" type="number" value="` + esc(f.Value) + `"></label>`
 	default:
 		extra := ""
+		if f.Key == "AI_BASE_URL" {
+			extra = ` list="ai-base-url-presets"`
+		}
 		if f.Key == "AI_MODEL" || f.Key == "AI_MODEL_FALLBACKS" {
 			extra = ` list="ai-model-presets"`
 			if f.Value == "" {
@@ -410,6 +413,9 @@ func fieldHTML(f FieldMeta) string {
 		if f.Key == "AI_MODEL" {
 			html += aiModelPresetsHTML()
 		}
+		if f.Key == "AI_BASE_URL" {
+			html += aiBaseURLPresetsHTML()
+		}
 		return html
 	}
 }
@@ -423,6 +429,30 @@ var aiModelPresets = []string{
 	"glm-4.6", "kimi-k2",
 	"claude-sonnet-4-5",
 	"gemini-2.5-flash", "gemini-2.5-pro",
+}
+
+// aiBaseURLPresets 是 AI 设置页接口地址输入框的下拉建议（仍可自由输入）。
+var aiBaseURLPresets = []string{
+	"https://api.openai.com/v1",
+	"https://openrouter.ai/api/v1",
+	"https://api.deepseek.com/v1",
+	"https://dashscope.aliyuncs.com/compatible-mode/v1",
+	"https://open.bigmodel.cn/api/paas/v4",
+	"https://api.moonshot.cn/v1",
+	"https://api.siliconflow.cn/v1",
+	"https://generativelanguage.googleapis.com/v1beta/openai/",
+	"https://api.x.ai/v1",
+	"https://api.groq.com/openai/v1",
+}
+
+func aiBaseURLPresetsHTML() string {
+	var b strings.Builder
+	b.WriteString(`<datalist id="ai-base-url-presets">`)
+	for _, u := range aiBaseURLPresets {
+		b.WriteString(`<option value="` + esc(u) + `">`)
+	}
+	b.WriteString(`</datalist>`)
+	return b.String()
 }
 
 func aiModelPresetsHTML() string {
