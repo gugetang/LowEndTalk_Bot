@@ -220,7 +220,7 @@ func handleDashboard(w http.ResponseWriter, r *http.Request) {
 		fmt.Sprintf("间隔 %d–%d 秒", cfg.ScanIntervalMin, cfg.ScanIntervalMax), engDot))
 	b.WriteString(`</div>`)
 
-	b.WriteString(`<div class="cols"><div class="card"><h2>Engine 状态</h2><table class="kv">`)
+	b.WriteString(`<div class="dashboard-stack"><div class="card"><h2>Engine 状态</h2><table class="kv">`)
 	rows := [][2]string{
 		{"状态", eng.Status},
 		{"上次扫描", shortTime(eng.LastScanAt)},
@@ -1020,8 +1020,8 @@ main{margin-left:208px;padding:26px 30px 48px;max-width:1180px}
 .stat-label{color:#7f8ea3;font-size:12px;display:flex;align-items:center;gap:6px}
 .stat-value{font-size:20px;font-weight:600;color:#e4edf7;margin:6px 0 2px;word-break:break-all}
 .stat-sub{color:#66788e;font-size:12px}
-.cols{display:grid;grid-template-columns:1fr 1.4fr;gap:16px;align-items:start}
-.cols .card{margin-bottom:0}
+.dashboard-stack{display:grid;grid-template-columns:1fr;gap:16px}
+.dashboard-stack .card{margin-bottom:0;width:100%}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}
 .dot-ok{background:#3fb96b}.dot-bad{background:#d9534f}.dot-idle{background:#5b6b7f}
 /* 表格与列表 */
@@ -1088,8 +1088,6 @@ details summary{cursor:pointer;color:#7f8ea3;font-size:12px;padding:2px 0}
   body.nav-open .scrim{display:block;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:25}
   main{margin-left:0;padding:68px 14px 40px}
   .stats{grid-template-columns:1fr 1fr}
-  .cols{grid-template-columns:1fr}
-  .cols .card{margin-bottom:16px}
   .form-grid{grid-template-columns:1fr}
   label.check{padding-top:4px}
   .save-bar{flex-direction:column;align-items:stretch}

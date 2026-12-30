@@ -196,3 +196,12 @@ func TestAIPresetSelectFieldHTML(t *testing.T) {
 		t.Errorf("接口字段应输出联动脚本，得到 %s", base)
 	}
 }
+
+func TestDashboardStackedLayout(t *testing.T) {
+	if !strings.Contains(adminCSS, ".dashboard-stack{display:grid;grid-template-columns:1fr;gap:16px}") {
+		t.Fatal("仪表盘 Engine 状态与最近推送应上下单列布局")
+	}
+	if strings.Contains(adminCSS, ".cols") || strings.Contains(adminCSS, "1fr 1.4fr") {
+		t.Fatal("仪表盘不应保留左右两栏布局")
+	}
+}
