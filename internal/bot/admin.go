@@ -57,6 +57,7 @@ func NewAdminHandler() http.Handler {
 	mux.HandleFunc("GET /settings/scan", requireAuth(settingsPage("scan", []string{"扫描", "出口策略"})))
 	mux.HandleFunc("POST /settings/scan", requireAuth(handleSettingsSave))
 	mux.HandleFunc("GET /logs", requireAuth(handleLogsPage))
+	mux.HandleFunc("GET /api/logs", requireAuth(handleAPILogs))
 	mux.HandleFunc("GET /exits", requireAuth(handleExitsPage))
 	mux.HandleFunc("POST /exits/add", requireAuth(handleExitAdd))
 	mux.HandleFunc("POST /exits/update", requireAuth(handleExitUpdate))
@@ -270,6 +271,18 @@ func historyListHTML(history []HistoryRecord, limit int) string {
 
 // --- 日志 ---
 
+// handleAPILogs 返回最近运行日志纯文本（日志页自动刷新用）。
+func handleAPILogs(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	lines := RuntimeLogLines()
+	if len(lines) == 0 {
+		fmt.Fprintln(w, "暂无运行日志")
+		return
+	}
+	fmt.Fprintln(w, strings.Join(lines, "\n"))
+}
+
 func handleLogsPage(w http.ResponseWriter, r *http.Request) {
 	state := LoadState()
 	eng := state.Engine()
@@ -277,6 +290,30 @@ func handleLogsPage(w http.ResponseWriter, r *http.Request) {
 
 	var b strings.Builder
 	b.WriteString(flashHTML(r))
+
+	// 运行日志（最近 500 行，自动刷新）
+	logText := strings.Join(RuntimeLogLines(), "\n")
+	if logText == "" {
+		logText = "暂无运行日志"
+	}
+	b.WriteString(`<div class="card"><div class="log-head"><h2>运行日志</h2>
+<label class="log-auto"><input type="checkbox" id="log-auto" checked> 自动刷新（5 秒）</label>
+<button type="button" onclick="refreshLogs()">刷新</button></div>
+<pre class="logbox" id="logbox">` + esc(logText) + `</pre>
+<p class="muted">最近 500 行，进程重启后清空；完整日志见容器日志（docker logs）。</p></div>
+<script>
+var logbox=document.getElementById('logbox');
+function scrollLogs(){logbox.scrollTop=logbox.scrollHeight;}
+function refreshLogs(){
+  fetch('/api/logs').then(function(r){return r.text();}).then(function(t){
+    var nearBottom=logbox.scrollHeight-logbox.scrollTop-logbox.clientHeight<60;
+    logbox.textContent=t.replace(/\n$/,'');
+    if(nearBottom)scrollLogs();
+  }).catch(function(){});
+}
+scrollLogs();
+setInterval(function(){if(document.getElementById('log-auto').checked)refreshLogs();},5000);
+</script>`)
 	b.WriteString(`<div class="stats">`)
 	b.WriteString(statCard("已推送", strconv.Itoa(pushed), "去重库", ""))
 	b.WriteString(statCard("已跳过", strconv.Itoa(seen), "超窗口 / 非优惠等", ""))
@@ -296,7 +333,7 @@ func handleLogsPage(w http.ResponseWriter, r *http.Request) {
 	for _, row := range rows {
 		b.WriteString("<tr><th>" + esc(row[0]) + "</th><td>" + esc(orDash(row[1])) + "</td></tr>")
 	}
-	b.WriteString(`</table><p class="muted">完整运行日志见容器日志（docker logs）。</p></div>`)
+	b.WriteString(`</table></div>`)
 
 	b.WriteString(`<div class="card"><h2>推送历史</h2>`)
 	b.WriteString(historyListHTML(state.History(), 0))
@@ -844,6 +881,12 @@ form.inline{display:inline-block;margin-right:6px}
 .save-bar p{margin:0}
 .flash{background:#182130;border:1px solid #2a3a4f;border-left:3px solid #54708f;padding:10px 14px;border-radius:6px;margin:0 0 16px}
 details summary{cursor:pointer;color:#7f8ea3;font-size:12px;padding:2px 0}
+/* 运行日志 */
+.log-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:12px}
+.log-head h2{margin:0}
+.log-auto{display:flex;align-items:center;gap:6px;margin:0;font-size:13px;color:#a9bccd}
+.log-auto input{width:auto;margin:0;accent-color:#54708f}
+.logbox{background:#0b0f15;border:1px solid #223041;border-radius:6px;padding:12px 14px;margin:0;max-height:480px;overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.55;color:#b8c7da;white-space:pre-wrap;word-break:break-all}
 /* 登录 */
 .login-page{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:16px}
 .login-card{background:#151c26;border:1px solid #223041;border-radius:8px;padding:28px;width:100%;max-width:360px}
