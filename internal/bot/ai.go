@@ -1,0 +1,256 @@
+package bot
+
+// AI 提取：OpenAI 兼容接口，把帖子正文提取成中文线报结构化字段。
+// 主模型失败依次尝试备用模型；全部失败或解析失败降级为纯文本摘要。
+// 作者：Alilang
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// OfferInfo 是线报的结构化字段。
+type OfferInfo struct {
+	IsOffer  bool   `json:"is_offer"` // 是否为具体优惠帖（求助/讨论为 false）
+	Merchant string `json:"merchant"`
+	Plan     string `json:"plan"`
+	Price    string `json:"price"`
+	Coupon   string `json:"coupon"`
+	OrderURL string `json:"order_url"`
+	Risk     string `json:"risk"`
+	Summary  string `json:"summary"`
+	Source   string `json:"-"` // ai / fallback
+}
+
+const aiSystemPrompt = `你是一个 VPS 优惠线报编辑。根据用户给出的 LowEndTalk Offers 帖子标题、正文和链接，提取关键信息并输出中文线报。
+只输出一个 JSON 对象，不要输出任何其它文字，字段如下：
+{
+  "is_offer": true 或 false。帖子是商家发布的具体套餐优惠（有套餐/价格/订购方式）填 true；求助帖（求推荐、looking for）、讨论帖、公告、无具体优惠的帖子填 false，其余字段可留空,
+  "merchant": "商家名称",
+  "plan": "套餐配置（CPU/内存/硬盘/流量/带宽/机房位置等，简洁）",
+  "price": "价格与周期（如 $12/年），含原价与折后价",
+  "coupon": "优惠码，没有则为空字符串",
+  "order_url": "购买/订购链接，从正文链接中选最像订购页的一个，没有则为空字符串",
+  "risk": "风险提示（商家信誉、续费涨价、退款政策、库存限制等，没有明显风险则简短说明）",
+  "summary": "一两句话中文摘要，突出亮点"
+}
+所有字段用中文（专有名词可保留英文）。信息缺失的字段填空字符串，不要编造。`
+
+// ExtractOffer 调用 AI 提取线报；未配置、全部模型失败或校验不合格时
+// 降级为纯文本摘要（Source="fallback" 标记）。
+func ExtractOffer(ctx context.Context, cfg *Config, em *ExitManager, post Post, detail *Detail) *OfferInfo {
+	content := truncateRunes(detail.Text, cfg.AIContentLimit)
+	models := cfg.AIModels()
+	if cfg.AIAPIKey == "" || len(models) == 0 {
+		return fallbackInfo(post, detail)
+	}
+	userPrompt := buildUserPrompt(post, content, detail)
+	cands := em.ProxyCandidates(cfg.AIProxyMode, cfg.AIProxyID)
+	timeout := time.Duration(cfg.AITimeout) * time.Second
+	retries := cfg.AIMaxRetries
+	if retries < 1 {
+		retries = 1
+	}
+	var lastRaw string
+	for _, model := range models {
+		for attempt := 0; attempt < retries; attempt++ {
+			text, err := callChat(ctx, cfg, em, cands, timeout, model, userPrompt)
+			if err != nil {
+				continue
+			}
+			lastRaw = text
+			info, ok := ParseAIJSON(text)
+			if !ok || !info.Validate() {
+				continue // 解析失败或校验不合格：重试/换模型
+			}
+			info.Source = "ai"
+			if info.OrderURL == "" {
+				info.OrderURL = guessOrderURL(detail)
+			}
+			return info
+		}
+	}
+	info := fallbackInfo(post, detail)
+	if t := strings.TrimSpace(lastRaw); t != "" && !strings.HasPrefix(t, "{") {
+		// AI 回了纯文本而非 JSON：保留原文作为摘要
+		info.Summary = truncateRunes(t, 800)
+	}
+	return info
+}
+
+// Validate 校验提取质量：非优惠判定（is_offer=false）本身即合格；
+// 优惠帖要求商家/价格/套餐至少两项非空。
+func (info *OfferInfo) Validate() bool {
+	if info == nil {
+		return false
+	}
+	if !info.IsOffer {
+		return true
+	}
+	filled := 0
+	for _, v := range []string{info.Merchant, info.Price, info.Plan} {
+		if strings.TrimSpace(v) != "" {
+			filled++
+		}
+	}
+	return filled >= 2
+}
+
+var strongNonOfferPatterns = []string{
+	"[request]", "[wtb]", "looking for", "want to buy", "seeking a", "seeking an",
+	"any recommendations", "recommend me", "help me choose", "which provider",
+}
+
+// IsStrongNonOfferTitle 判断标题是否为明确求助帖（规则强判定，避免误杀只认这些）。
+func IsStrongNonOfferTitle(title string) bool {
+	lower := strings.ToLower(title)
+	for _, pattern := range strongNonOfferPatterns {
+		if strings.Contains(lower, pattern) {
+			return true
+		}
+	}
+	return false
+}
+
+var priceSignalRe = regexp.MustCompile(`(?i)[$€£¥]\s?\d|\d+(\.\d+)?\s*(/|per\s+)(yr|year|mo|month|annum)|\d+%\s*off|coupon|promo code|order now|buy now|checkout|cart\.php|pid=`)
+
+// LooksLikeOffer 规则预检：标题+正文含价格/周期/订购信号才像优惠帖；
+// 明确求助标题直接判非优惠。仅作预检，引擎只对强判定跳过。
+func LooksLikeOffer(title, text string) bool {
+	if IsStrongNonOfferTitle(title) {
+		return false
+	}
+	return priceSignalRe.MatchString(title + "\n" + text)
+}
+
+func buildUserPrompt(post Post, content string, detail *Detail) string {
+	var b strings.Builder
+	b.WriteString("帖子标题：" + post.Title + "\n")
+	if post.Author != "" {
+		b.WriteString("发帖商家账号：" + post.Author + "\n")
+	}
+	b.WriteString("帖子链接：" + post.URL + "\n\n正文：\n" + content)
+	if len(detail.OrderLinks) > 0 {
+		b.WriteString("\n\n订购链接候选（按可能性排序）：")
+		for _, link := range detail.OrderLinks {
+			b.WriteString("\n- " + link.Text + " " + link.URL)
+		}
+	} else if len(detail.Links) > 0 {
+		b.WriteString("\n\n正文中的链接：\n" + strings.Join(detail.Links, "\n"))
+	}
+	return b.String()
+}
+
+// callChat 调用 OpenAI 兼容的 /chat/completions，返回回复文本。
+func callChat(ctx context.Context, cfg *Config, em *ExitManager, cands []Candidate,
+	timeout time.Duration, model, userPrompt string) (string, error) {
+	payload, _ := json.Marshal(map[string]any{
+		"model":       model,
+		"temperature": 0.2,
+		"messages": []map[string]string{
+			{"role": "system", "content": aiSystemPrompt},
+			{"role": "user", "content": userPrompt},
+		},
+	})
+	endpoint := strings.TrimRight(cfg.AIBaseURL, "/") + "/chat/completions"
+	status, body, _, err := em.DoWithCandidates(cands, timeout, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+cfg.AIAPIKey)
+		return req, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	if status != http.StatusOK {
+		return "", fmt.Errorf("AI 接口 HTTP %d: %s", status, truncateRunes(string(body), 200))
+	}
+	var resp struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil || len(resp.Choices) == 0 {
+		return "", fmt.Errorf("AI 响应解析失败")
+	}
+	return resp.Choices[0].Message.Content, nil
+}
+
+// ParseAIJSON 从 AI 回复中解析结构化 JSON（容忍代码围栏与前后杂字）。
+// is_offer 字段缺失（旧模型输出）时默认 true，避免误判非优惠。
+func ParseAIJSON(text string) (*OfferInfo, bool) {
+	start := strings.Index(text, "{")
+	end := strings.LastIndex(text, "}")
+	if start < 0 || end <= start {
+		return nil, false
+	}
+	raw := []byte(text[start : end+1])
+	var info OfferInfo
+	if err := json.Unmarshal(raw, &info); err != nil {
+		return nil, false
+	}
+	var probe struct {
+		IsOffer *bool `json:"is_offer"`
+	}
+	_ = json.Unmarshal(raw, &probe)
+	if probe.IsOffer == nil {
+		info.IsOffer = true
+	}
+	if info.IsOffer && strings.TrimSpace(info.Merchant) == "" && strings.TrimSpace(info.Summary) == "" &&
+		strings.TrimSpace(info.Plan) == "" && strings.TrimSpace(info.Price) == "" {
+		return nil, false
+	}
+	return &info, true
+}
+
+// fallbackInfo 无 AI 时的纯文本摘要降级。
+func fallbackInfo(post Post, detail *Detail) *OfferInfo {
+	summary := truncateRunes(strings.Join(strings.Fields(detail.Text), " "), 400)
+	return &OfferInfo{
+		IsOffer:  !IsStrongNonOfferTitle(post.Title),
+		Summary:  summary,
+		OrderURL: guessOrderURL(detail),
+		Source:   "fallback",
+	}
+}
+
+// guessOrderURL 取订购入口首选：优先详情页排序好的 OrderLinks，
+// 否则对旧式 Links 现场排序。
+func guessOrderURL(detail *Detail) string {
+	if detail == nil {
+		return ""
+	}
+	if len(detail.OrderLinks) > 0 {
+		return detail.OrderLinks[0].URL
+	}
+	var links []Link
+	for _, u := range detail.Links {
+		links = append(links, Link{URL: u})
+	}
+	if ranked := RankOrderLinks(links, detail.Author); len(ranked) > 0 {
+		return ranked[0].URL
+	}
+	return ""
+}
+
+func truncateRunes(s string, limit int) string {
+	if limit <= 0 {
+		return s
+	}
+	runes := []rune(s)
+	if len(runes) <= limit {
+		return s
+	}
+	return string(runes[:limit])
+}

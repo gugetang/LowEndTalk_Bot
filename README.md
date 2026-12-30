@@ -1,0 +1,84 @@
+# LowEndTalk_Bot
+
+扫描 LowEndTalk Offers 等分类新帖（RSS feed + HTML 列表合并、多分类翻页），用 AI 提取中文线报（商家 / 套餐 / 价格 / 优惠码 / 购买入口 / 风险提示），推送到 Telegram。支持多出口代理轮换，抓取被 Cloudflare 拦截时自动切换出口。
+
+作者：Alilang
+
+## 功能
+
+- **定时扫描**：随机间隔扫描，只处理最近 N 天（默认 1 天）的新帖，已推送帖子去重不重复推，失败帖记录次数后跳过；全部出口被拦截时休眠（默认 1800 秒）再试。
+- **数据源**（`FEED_MODE`）：`auto`（默认）同时抓分类 RSS feed（分类页 URL + `/feed.rss`，带发帖时间/作者）与 HTML 列表页（浏览/回复数、最后回复、置顶/关闭标记），按帖子 ID 合并去重（发帖时间以 feed 为准），feed 失败或为空时回退 HTML；`feed` 只用 RSS，`html` 只用列表页。feed 帖仍抓详情页取完整正文。
+- **多分类与翻页**：`LET_CATEGORIES` 逗号分隔多个分类页 URL（留空用 `LET_OFFERS_URL`）；每分类最多翻 `LET_MAX_PAGES` 页（默认 2，最大 5），整页非置顶帖最后回复都超出时间窗口时提前停止翻页。
+- **抓取节奏**：详情页并发抓取（`DETAIL_CONCURRENCY`，默认 3、最大 8），请求间随机抖动间隔（`FETCH_DELAY_MIN_MS`/`FETCH_DELAY_MAX_MS`，默认 800~2000ms）；单帖失败按 5 分钟起翻倍退避重试（上限 2 小时），未到重试时间自动跳过。
+- **详情解析**：首帖正文去除签名/引用块，表格保留为「单元格 | 单元格」，图片输出 `[图片: alt]`，链接保留为「文字 (URL)」；订购链接候选按 cart/order/buy/billing/checkout/pid= 优先、商家域名次之排序（排除 LET 本站/图片/社交链接），并解析作者与编辑时间。
+- **编辑重推**：`REPUSH_ON_EDIT=true` 时，已推送帖若编辑时间与正文哈希都变化则重新推送（默认关闭；旧记录无哈希时先建基线不误推）。
+- **非优惠过滤**：`SKIP_NON_OFFER=true`（默认）时，AI 判定 `is_offer=false`（求助/讨论帖）或标题明确求助（`[Request]`、`looking for` 等）的帖子跳过推送；AI 提取结果需商家/价格/套餐至少两项非空才合格，不合格自动重试/换备用模型，全部不合格降级纯文本摘要。
+- **AI 提取**：OpenAI 兼容接口，主模型 + 备用模型依次尝试，输出结构化中文线报；AI 不可用或解析失败时降级为纯文本摘要。
+- **Telegram 推送**：HTML 格式，「订购」「讨论原文」隐藏链接，正文转义并对域名 / 邮箱 / IP / `/64` 等插入零宽字符防自动跳转，可禁用链接预览。
+- **多出口代理**：HTTP / HTTPS / SOCKS5（带账号密码），后台增删改、启用/禁用、备注；三种策略：
+  - `direct_first`：直连优先，失败或被拦截切代理依次重试；
+  - `round_robin`：出口间轮询；
+  - `pinned`：固定一条指定出口。
+- **健康检测**：后台一键测试每条出口（出口 IP、延迟 ms、LET 能否打开）；engine 定时自动检测，失效出口轮换时自动跳过（pinned 除外）。
+- **AI / TG 出口独立配置**：分别可选直连 / 跟随出口策略 / 指定出口（默认直连）。
+- **网页后台**：账号密码登录，改 AI / TG / 扫描 / 出口参数（保存到 `data/config.json`，优先于环境变量），查看推送历史与 engine 状态。
+
+## 部署（Docker Compose）
+
+```bash
+cp .env.example .env   # 修改 ADMIN_PASSWORD、TG_BOT_TOKEN、TG_CHAT_ID、AI_* 等
+docker compose up -d --build
+```
+
+双容器同镜像 `gugetang/lowendtalk_bot`：
+
+| 容器 | command | 说明 |
+| --- | --- | --- |
+| `LowEndTalk_Bot` | `engine` | 定时扫描推送 |
+| `LowEndTalk_Bot_admin` | `admin` | 网页后台，端口 2918 |
+
+数据（`config.json` / `state.json`）存放在 `./data` 卷中，两容器共享。
+
+打开后台：`http://服务器IP:2918`，用 `.env` 中的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 登录。
+
+## 本地运行
+
+需要 Go 1.24+：
+
+```bash
+go build -o lowendtalk_bot .
+./lowendtalk_bot engine            # 定时扫描推送
+./lowendtalk_bot engine --once --dry-run   # 只扫一轮并打印将要推送的消息
+./lowendtalk_bot admin             # 网页后台（2918）
+go test ./...                      # 运行测试
+```
+
+## 出口配置说明
+
+出口是抓取 LowEndTalk 时使用的代理。直连 IP 被 Cloudflare 拦截（403/503 且含 challenge 特征）或连接失败时，程序自动换下一条出口重试，全部失败才算被拦截并休眠。
+
+配置方式二选一（后台优先）：
+
+1. **后台「出口管理」页**：添加代理 URL（`http://`、`https://`、`socks5://`、`socks5h://`，可带 `user:pass@`）、备注、启用/禁用；选择策略；一键测试查看出口 IP、延迟与 LET 可达性。
+2. **环境变量** `EXIT_PROXIES`：逗号分隔的代理 URL，作为默认出口；`EXIT_STRATEGY` 设置策略。
+
+AI 接口与 Telegram 推送默认直连；如需走代理，在后台「AI 设置」/「Telegram」页把 `AI_PROXY_MODE` / `TG_PROXY_MODE` 改为 `follow`（跟随出口策略）或 `pinned` 并填出口 ID。
+
+## 后台说明
+
+左侧导航六页：仪表盘、出口管理、AI 设置、Telegram、扫描设置、日志；手机端导航收进左上角菜单。
+
+- **仪表盘**：今日推送、累计已推送、出口状态、下次扫描统计卡，engine 状态与最近推送。
+- **出口管理**：策略选择、出口表格（名称/类型/地址/出口 IP/延迟/状态）、增删改与启停、一键/单条健康检测。
+- **AI 设置 / Telegram / 扫描设置**：对应参数分组表单（扫描页含分类、翻页、并发、feed 模式、编辑重推与出口策略参数）。密钥字段不回显，留空保存表示不修改。保存后 engine 下一轮扫描自动生效，无需重启。
+- **日志**：已推送/已跳过/失败待重试计数、engine 状态与完整推送历史（运行日志见容器日志）。
+- 后台账号密码仅由环境变量 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 控制，不在页面修改；session cookie 经 HMAC 签名，默认有效期 24 小时（`ADMIN_SESSION_HOURS`）。
+
+## 配置优先级
+
+`data/config.json`（后台保存）> 环境变量（`.env`）> 默认值。全部配置项见 `.env.example`，每项均有注释。
+
+## 数据文件
+
+- `data/config.json`：后台保存的配置与出口列表。
+- `data/state.json`：已推送/已跳过帖子 ID（去重）、推送记录正文哈希与编辑时间、失败计数与退避重试时间、推送历史、engine 状态、出口健康结果。

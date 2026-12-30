@@ -1,0 +1,32 @@
+# LowEndTalk_Bot 双容器：engine 扫描推送 + admin 网页后台（2918），同镜像不同 command。
+# 作者：Alilang
+services:
+  LowEndTalk_Bot:
+    image: gugetang/lowendtalk_bot:latest
+    build: .
+    container_name: LowEndTalk_Bot
+    command: ["engine"]
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATA_DIR: /app/data
+    volumes:
+      - ./data:/app/data
+
+  LowEndTalk_Bot_admin:
+    image: gugetang/lowendtalk_bot:latest
+    build: .
+    container_name: LowEndTalk_Bot_admin
+    command: ["admin"]
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATA_DIR: /app/data
+      ADMIN_HOST: 0.0.0.0
+      ADMIN_PORT: "2918"
+    ports:
+      - "2918:2918"
+    volumes:
+      - ./data:/app/data

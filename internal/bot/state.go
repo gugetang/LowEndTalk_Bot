@@ -1,0 +1,333 @@
+package bot
+
+// 运行状态持久化：去重、失败计数、推送历史、engine 状态、出口健康结果。
+// 全部存放在 data/state.json，原子写入。作者：Alilang
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"sync"
+	"time"
+)
+
+const historyLimit = 100
+
+type PushedRecord struct {
+	Title       string `json:"title"`
+	URL         string `json:"url"`
+	PushedAt    string `json:"pushed_at"`
+	ContentHash string `json:"content_hash,omitempty"` // 正文+价格相关文本哈希（编辑重推判断）
+	EditedAt    string `json:"edited_at,omitempty"`    // 推送时首帖编辑时间 RFC3339
+}
+
+type SeenRecord struct {
+	Reason string `json:"reason"`
+	At     string `json:"at"`
+}
+
+type HistoryRecord struct {
+	PostID  string `json:"post_id"`
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+	At      string `json:"at"`
+	Summary string `json:"summary,omitempty"`
+}
+
+type EngineStatus struct {
+	Status      string `json:"status"` // running / sleeping / blocked / idle
+	LastScanAt  string `json:"last_scan_at,omitempty"`
+	LastResult  string `json:"last_result,omitempty"`
+	NextScanAt  string `json:"next_scan_at,omitempty"`
+	LastError   string `json:"last_error,omitempty"`
+	UpdatedAt   string `json:"updated_at,omitempty"`
+	TotalPushed int    `json:"total_pushed"`
+}
+
+// HealthResult 是一条出口的健康检测结果。
+type HealthResult struct {
+	OK        bool   `json:"ok"` // IP 查询成功且 LET 可打开
+	IP        string `json:"ip,omitempty"`
+	LatencyMS int64  `json:"latency_ms,omitempty"`
+	LETOK     bool   `json:"let_ok"`
+	LETStatus int    `json:"let_status,omitempty"`
+	Error     string `json:"error,omitempty"`
+	CheckedAt string `json:"checked_at"`
+}
+
+type stateData struct {
+	Pushed    map[string]PushedRecord  `json:"pushed"`
+	Seen      map[string]SeenRecord    `json:"seen"`
+	Failures  map[string]int           `json:"failures"`
+	NextRetry map[string]string        `json:"next_retry,omitempty"` // postID -> 下次可重试时间 RFC3339
+	History   []HistoryRecord          `json:"history"`
+	Engine    EngineStatus             `json:"engine"`
+	Health    map[string]*HealthResult `json:"health"`
+	RRCounter int                      `json:"rr_counter"`
+}
+
+// State 是线程安全的状态存储。
+type State struct {
+	mu   sync.Mutex
+	path string
+	data stateData
+}
+
+// LoadState 从 data/state.json 加载状态（不存在则新建）。
+func LoadState() *State {
+	s := &State{path: statePath()}
+	s.data = stateData{
+		Pushed:    map[string]PushedRecord{},
+		Seen:      map[string]SeenRecord{},
+		Failures:  map[string]int{},
+		NextRetry: map[string]string{},
+		Health:    map[string]*HealthResult{},
+	}
+	s.Reload()
+	return s
+}
+
+// Reload 重新从磁盘读取（后台读 engine 状态、engine 读健康结果时用）。
+func (s *State) Reload() {
+	raw, err := os.ReadFile(s.path)
+	if err != nil {
+		return
+	}
+	var d stateData
+	if json.Unmarshal(raw, &d) != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if d.Pushed != nil {
+		s.data.Pushed = d.Pushed
+	}
+	if d.Seen != nil {
+		s.data.Seen = d.Seen
+	}
+	if d.Failures != nil {
+		s.data.Failures = d.Failures
+	}
+	if d.NextRetry != nil {
+		s.data.NextRetry = d.NextRetry
+	}
+	if d.Health != nil {
+		s.data.Health = d.Health
+	}
+	s.data.History = d.History
+	s.data.Engine = d.Engine
+	s.data.RRCounter = d.RRCounter
+}
+
+func (s *State) saveLocked() {
+	raw, err := json.MarshalIndent(s.data, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = writeFileAtomic(s.path, raw)
+}
+
+func nowISO() string { return time.Now().UTC().Format(time.RFC3339) }
+
+// IsProcessed 判断帖子是否已推送或已处理跳过（去重）。
+func (s *State) IsProcessed(postID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, pushed := s.data.Pushed[postID]
+	_, seen := s.data.Seen[postID]
+	return pushed || seen
+}
+
+// FailureCount 返回帖子已失败次数。
+func (s *State) FailureCount(postID string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.data.Failures[postID]
+}
+
+// MarkPushed 记录已推送并写入历史。
+func (s *State) MarkPushed(postID, title, url, summary string) {
+	s.MarkPushedMeta(postID, title, url, summary, "", time.Time{})
+}
+
+// MarkPushedMeta 同 MarkPushed，并记录正文哈希与编辑时间（编辑重推判断用）。
+func (s *State) MarkPushedMeta(postID, title, url, summary, contentHash string, editedAt time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at := nowISO()
+	record := PushedRecord{Title: title, URL: url, PushedAt: at, ContentHash: contentHash}
+	if !editedAt.IsZero() {
+		record.EditedAt = editedAt.UTC().Format(time.RFC3339)
+	}
+	s.data.Pushed[postID] = record
+	delete(s.data.Seen, postID)
+	delete(s.data.Failures, postID)
+	delete(s.data.NextRetry, postID)
+	s.data.History = append([]HistoryRecord{
+		{PostID: postID, Title: title, URL: url, At: at, Summary: summary},
+	}, s.data.History...)
+	if len(s.data.History) > historyLimit {
+		s.data.History = s.data.History[:historyLimit]
+	}
+	s.data.Engine.TotalPushed = len(s.data.Pushed)
+	s.saveLocked()
+}
+
+// MarkSeen 记录已处理但未推送（如超出时间窗口、失败次数达上限）。
+func (s *State) MarkSeen(postID, reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data.Seen[postID] = SeenRecord{Reason: reason, At: nowISO()}
+	s.saveLocked()
+}
+
+// RecordFailure 累加失败次数、设置退避重试时间并返回新值。
+func (s *State) RecordFailure(postID string) int {
+	return s.RecordFailureAt(postID, time.Now())
+}
+
+// RecordFailureAt 同 RecordFailure，now 可注入（测试用）。
+// 退避：5min * 2^(n-1)，上限 2h。
+func (s *State) RecordFailureAt(postID string, now time.Time) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.data.NextRetry == nil {
+		s.data.NextRetry = map[string]string{}
+	}
+	s.data.Failures[postID]++
+	n := s.data.Failures[postID]
+	s.data.NextRetry[postID] = now.Add(FailureBackoff(n)).UTC().Format(time.RFC3339)
+	s.saveLocked()
+	return n
+}
+
+// FailureBackoff 返回第 n 次失败后的退避时长：5min 起翻倍，上限 2h。
+func FailureBackoff(n int) time.Duration {
+	if n < 1 {
+		n = 1
+	}
+	backoff := 5 * time.Minute
+	for i := 1; i < n && backoff < 2*time.Hour; i++ {
+		backoff *= 2
+	}
+	if backoff > 2*time.Hour {
+		backoff = 2 * time.Hour
+	}
+	return backoff
+}
+
+// NextRetryAt 返回帖子下次可重试时间（无记录为零值）。
+func (s *State) NextRetryAt(postID string) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, _ := time.Parse(time.RFC3339, s.data.NextRetry[postID])
+	return t
+}
+
+// RetryDue 判断帖子是否已到可重试时间（无退避记录视为可重试）。
+func (s *State) RetryDue(postID string, now time.Time) bool {
+	next := s.NextRetryAt(postID)
+	return next.IsZero() || !now.Before(next)
+}
+
+// IsPushed 判断帖子是否已推送。
+func (s *State) IsPushed(postID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.data.Pushed[postID]
+	return ok
+}
+
+// PushedRecordOf 返回已推送记录副本。
+func (s *State) PushedRecordOf(postID string) (PushedRecord, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.data.Pushed[postID]
+	return record, ok
+}
+
+// UpdatePushedMeta 只更新已推送记录的哈希/编辑时间基线，不写历史、不改推送时间
+// （旧记录无哈希时建立基线，避免开启重推后批量误重推）。
+func (s *State) UpdatePushedMeta(postID, contentHash string, editedAt time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.data.Pushed[postID]
+	if !ok {
+		return
+	}
+	record.ContentHash = contentHash
+	if !editedAt.IsZero() {
+		record.EditedAt = editedAt.UTC().Format(time.RFC3339)
+	}
+	s.data.Pushed[postID] = record
+	s.saveLocked()
+}
+
+// ContentHash 计算正文内容的稳定哈希（编辑重推判断用）。
+func ContentHash(parts ...string) string {
+	h := sha256.New()
+	for _, part := range parts {
+		h.Write([]byte(part))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// SetEngine 更新 engine 状态字段。
+func (s *State) SetEngine(mut func(*EngineStatus)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mut(&s.data.Engine)
+	s.data.Engine.UpdatedAt = nowISO()
+	s.data.Engine.TotalPushed = len(s.data.Pushed)
+	s.saveLocked()
+}
+
+// Engine 返回 engine 状态副本。
+func (s *State) Engine() EngineStatus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.data.Engine
+}
+
+// History 返回最近推送历史（新在前）。
+func (s *State) History() []HistoryRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]HistoryRecord, len(s.data.History))
+	copy(out, s.data.History)
+	return out
+}
+
+// SetHealth 保存一条出口的健康检测结果。
+func (s *State) SetHealth(exitID string, r *HealthResult) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data.Health[exitID] = r
+	s.saveLocked()
+}
+
+// HealthOf 返回一条出口的健康检测结果（无记录返回 nil）。
+func (s *State) HealthOf(exitID string) *HealthResult {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.data.Health[exitID]
+}
+
+// Stats 返回后台日志页用的计数：已推送 / 已跳过 / 失败待重试 / 历史条数。
+func (s *State) Stats() (pushed, seen, failures, history int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.data.Pushed), len(s.data.Seen), len(s.data.Failures), len(s.data.History)
+}
+
+// NextRR 取下一个轮询计数并持久化（round_robin 策略跨扫描轮换）。
+func (s *State) NextRR() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.data.RRCounter
+	s.data.RRCounter++
+	s.saveLocked()
+	return n
+}

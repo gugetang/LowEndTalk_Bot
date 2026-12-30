@@ -1,0 +1,866 @@
+package bot
+
+// 网页后台：账号密码登录（签名 session cookie），左侧导航
+// （仪表盘 / 出口管理 / AI 设置 / Telegram / 扫描设置 / 日志），
+// 冷灰蓝单色主题。默认端口 2918。作者：Alilang
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"fmt"
+	"html"
+	"log"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const sessionCookie = "letbot_session"
+
+// RunAdmin 启动后台 HTTP 服务，直到 ctx 取消。
+func RunAdmin(ctx context.Context) error {
+	cfg := LoadConfig()
+	addr := fmt.Sprintf("%s:%d", cfg.AdminHost, cfg.AdminPort)
+	srv := &http.Server{Addr: addr, Handler: NewAdminHandler()}
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	}()
+	log.Printf("LowEndTalk_Bot admin 启动，监听 %s", addr)
+	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		return err
+	}
+	return nil
+}
+
+// NewAdminHandler 构建后台路由（测试也可直接使用）。
+func NewAdminHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /login", handleLoginPage)
+	mux.HandleFunc("POST /login", handleLogin)
+	mux.HandleFunc("POST /logout", requireAuth(handleLogout))
+	mux.HandleFunc("GET /{$}", requireAuth(handleDashboard))
+	mux.HandleFunc("GET /settings", requireAuth(settingsPage("scan", []string{"扫描", "出口策略"})))
+	mux.HandleFunc("POST /settings", requireAuth(handleSettingsSave))
+	mux.HandleFunc("GET /settings/ai", requireAuth(settingsPage("ai", []string{"AI 提取"})))
+	mux.HandleFunc("POST /settings/ai", requireAuth(handleSettingsSave))
+	mux.HandleFunc("GET /settings/telegram", requireAuth(settingsPage("telegram", []string{"Telegram 推送"})))
+	mux.HandleFunc("POST /settings/telegram", requireAuth(handleSettingsSave))
+	mux.HandleFunc("GET /settings/scan", requireAuth(settingsPage("scan", []string{"扫描", "出口策略"})))
+	mux.HandleFunc("POST /settings/scan", requireAuth(handleSettingsSave))
+	mux.HandleFunc("GET /logs", requireAuth(handleLogsPage))
+	mux.HandleFunc("GET /exits", requireAuth(handleExitsPage))
+	mux.HandleFunc("POST /exits/add", requireAuth(handleExitAdd))
+	mux.HandleFunc("POST /exits/update", requireAuth(handleExitUpdate))
+	mux.HandleFunc("POST /exits/delete", requireAuth(handleExitDelete))
+	mux.HandleFunc("POST /exits/toggle", requireAuth(handleExitToggle))
+	mux.HandleFunc("POST /exits/test", requireAuth(handleExitTest))
+	mux.HandleFunc("POST /exits/strategy", requireAuth(handleStrategySave))
+	return mux
+}
+
+// --- session ---
+
+func sessionSecret(cfg *Config) []byte {
+	if cfg.AdminSessionSecret != "" {
+		return []byte(cfg.AdminSessionSecret)
+	}
+	sum := sha256.Sum256([]byte(cfg.AdminUsername + ":" + cfg.AdminPassword))
+	return sum[:]
+}
+
+func makeSession(cfg *Config) string {
+	expiry := time.Now().Add(time.Duration(cfg.AdminSessionHours) * time.Hour).Unix()
+	payload := strconv.FormatInt(expiry, 10)
+	mac := hmac.New(sha256.New, sessionSecret(cfg))
+	mac.Write([]byte(payload))
+	return payload + "." + hex.EncodeToString(mac.Sum(nil))
+}
+
+func validSession(cfg *Config, value string) bool {
+	parts := strings.SplitN(value, ".", 2)
+	if len(parts) != 2 {
+		return false
+	}
+	expiry, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || time.Now().Unix() > expiry {
+		return false
+	}
+	mac := hmac.New(sha256.New, sessionSecret(cfg))
+	mac.Write([]byte(parts[0]))
+	expected := hex.EncodeToString(mac.Sum(nil))
+	return subtle.ConstantTimeCompare([]byte(expected), []byte(parts[1])) == 1
+}
+
+func requireAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		cfg := LoadConfig()
+		cookie, err := r.Cookie(sessionCookie)
+		if err != nil || !validSession(cfg, cookie.Value) {
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		next(w, r)
+	}
+}
+
+// --- 登录 ---
+
+func handleLoginPage(w http.ResponseWriter, r *http.Request) {
+	cfg := LoadConfig()
+	if cookie, err := r.Cookie(sessionCookie); err == nil && validSession(cfg, cookie.Value) {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	errMsg := ""
+	if r.URL.Query().Get("err") == "1" {
+		errMsg = `<p class="err">账号或密码错误</p>`
+	}
+	renderLogin(w, `
+<div class="login-card">
+  <h1>LowEndTalk_Bot</h1>
+  <p class="muted">网页后台登录</p>
+  `+errMsg+`
+  <form method="post" action="/login">
+    <label>账号<input name="username" autocomplete="username" required></label>
+    <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+    <button class="primary block" type="submit">登录</button>
+  </form>
+</div>`)
+}
+
+func handleLogin(w http.ResponseWriter, r *http.Request) {
+	cfg := LoadConfig()
+	_ = r.ParseForm()
+	userOK := subtle.ConstantTimeCompare([]byte(r.FormValue("username")), []byte(cfg.AdminUsername)) == 1
+	passOK := subtle.ConstantTimeCompare([]byte(r.FormValue("password")), []byte(cfg.AdminPassword)) == 1
+	if !userOK || !passOK {
+		http.Redirect(w, r, "/login?err=1", http.StatusSeeOther)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookie,
+		Value:    makeSession(cfg),
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   cfg.AdminSessionHours * 3600,
+	})
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func handleLogout(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1})
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+// --- 仪表盘 ---
+
+func handleDashboard(w http.ResponseWriter, r *http.Request) {
+	cfg := LoadConfig()
+	state := LoadState()
+	eng := state.Engine()
+	history := state.History()
+
+	today := time.Now().Format("2006-01-02")
+	todayPushed := 0
+	for _, h := range history {
+		if t, err := time.Parse(time.RFC3339, h.At); err == nil && t.Local().Format("2006-01-02") == today {
+			todayPushed++
+		}
+	}
+	enabled, healthy := 0, 0
+	for _, e := range cfg.Exits {
+		if e.Enabled {
+			enabled++
+			if h := state.HealthOf(e.ID); h != nil && h.OK {
+				healthy++
+			}
+		}
+	}
+	exitDot, exitText := "dot-idle", "未配置出口，直连抓取"
+	if len(cfg.Exits) > 0 {
+		exitText = fmt.Sprintf("正常 %d / 启用 %d / 共 %d", healthy, enabled, len(cfg.Exits))
+		switch {
+		case enabled > 0 && healthy == enabled:
+			exitDot = "dot-ok"
+		case healthy > 0:
+			exitDot = "dot-idle"
+		default:
+			exitDot = "dot-bad"
+		}
+	}
+	engDot := "dot-idle"
+	switch eng.Status {
+	case "running", "sleeping":
+		engDot = "dot-ok"
+	case "blocked":
+		engDot = "dot-bad"
+	}
+
+	var b strings.Builder
+	b.WriteString(flashHTML(r))
+	b.WriteString(`<div class="stats">`)
+	b.WriteString(statCard("今日推送", strconv.Itoa(todayPushed), "条新帖线报", ""))
+	b.WriteString(statCard("累计已推送", strconv.Itoa(eng.TotalPushed), "去重库内帖子", ""))
+	b.WriteString(statCard("出口状态", exitText, "策略 "+cfg.ExitStrategy, exitDot))
+	b.WriteString(statCard("下次扫描", orDash(shortTime(eng.NextScanAt)),
+		fmt.Sprintf("间隔 %d–%d 秒", cfg.ScanIntervalMin, cfg.ScanIntervalMax), engDot))
+	b.WriteString(`</div>`)
+
+	b.WriteString(`<div class="cols"><div class="card"><h2>Engine 状态</h2><table class="kv">`)
+	rows := [][2]string{
+		{"状态", eng.Status},
+		{"上次扫描", shortTime(eng.LastScanAt)},
+		{"上次结果", eng.LastResult},
+		{"下次扫描", shortTime(eng.NextScanAt)},
+		{"最近错误", eng.LastError},
+		{"扫描分类", strings.Join(cfg.Categories(), "，")},
+		{"数据源", cfg.FeedModeNormalized()},
+	}
+	for _, row := range rows {
+		b.WriteString("<tr><th>" + esc(row[0]) + "</th><td>" + esc(orDash(row[1])) + "</td></tr>")
+	}
+	b.WriteString(`</table></div>`)
+
+	b.WriteString(`<div class="card"><h2>最近推送</h2>`)
+	b.WriteString(historyListHTML(history, 10))
+	b.WriteString(`</div></div>`)
+	renderPage(w, "仪表盘", "dashboard", b.String())
+}
+
+func statCard(label, value, sub, dot string) string {
+	dotHTML := ""
+	if dot != "" {
+		dotHTML = `<span class="dot ` + dot + `"></span>`
+	}
+	return `<div class="stat"><div class="stat-label">` + dotHTML + esc(label) +
+		`</div><div class="stat-value">` + esc(value) + `</div><div class="stat-sub">` +
+		esc(sub) + `</div></div>`
+}
+
+func historyListHTML(history []HistoryRecord, limit int) string {
+	if len(history) == 0 {
+		return `<p class="muted">暂无推送记录</p>`
+	}
+	if limit > 0 && len(history) > limit {
+		history = history[:limit]
+	}
+	var b strings.Builder
+	b.WriteString(`<ul class="push-list">`)
+	for _, h := range history {
+		b.WriteString(`<li><div class="push-main"><a href="` + esc(h.URL) +
+			`" target="_blank" rel="noopener">` + esc(h.Title) + `</a>`)
+		if h.Summary != "" {
+			b.WriteString(`<div class="push-summary">` + esc(h.Summary) + `</div>`)
+		}
+		b.WriteString(`</div><span class="push-time">` + esc(shortTime(h.At)) + `</span></li>`)
+	}
+	b.WriteString(`</ul>`)
+	return b.String()
+}
+
+// --- 日志 ---
+
+func handleLogsPage(w http.ResponseWriter, r *http.Request) {
+	state := LoadState()
+	eng := state.Engine()
+	pushed, seen, failures, histCount := state.Stats()
+
+	var b strings.Builder
+	b.WriteString(flashHTML(r))
+	b.WriteString(`<div class="stats">`)
+	b.WriteString(statCard("已推送", strconv.Itoa(pushed), "去重库", ""))
+	b.WriteString(statCard("已跳过", strconv.Itoa(seen), "超窗口 / 非优惠等", ""))
+	b.WriteString(statCard("失败待重试", strconv.Itoa(failures), "退避重试中", ""))
+	b.WriteString(statCard("历史记录", strconv.Itoa(histCount), "最近 100 条", ""))
+	b.WriteString(`</div>`)
+
+	b.WriteString(`<div class="card"><h2>Engine</h2><table class="kv">`)
+	rows := [][2]string{
+		{"状态", eng.Status},
+		{"上次扫描", shortTime(eng.LastScanAt)},
+		{"上次结果", eng.LastResult},
+		{"下次扫描", shortTime(eng.NextScanAt)},
+		{"最近错误", eng.LastError},
+		{"状态更新", shortTime(eng.UpdatedAt)},
+	}
+	for _, row := range rows {
+		b.WriteString("<tr><th>" + esc(row[0]) + "</th><td>" + esc(orDash(row[1])) + "</td></tr>")
+	}
+	b.WriteString(`</table><p class="muted">完整运行日志见容器日志（docker logs）。</p></div>`)
+
+	b.WriteString(`<div class="card"><h2>推送历史</h2>`)
+	b.WriteString(historyListHTML(state.History(), 0))
+	b.WriteString(`</div>`)
+	renderPage(w, "日志", "logs", b.String())
+}
+
+// --- 设置（按组拆页） ---
+
+var settingsTitles = map[string]string{
+	"ai":       "AI 设置",
+	"telegram": "Telegram",
+	"scan":     "扫描设置",
+}
+
+func settingsPage(active string, groups []string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		cfg := LoadConfig()
+		byGroup := map[string][]FieldMeta{}
+		for _, f := range cfg.EditableFields() {
+			byGroup[f.Group] = append(byGroup[f.Group], f)
+		}
+		var b strings.Builder
+		b.WriteString(flashHTML(r))
+		b.WriteString(`<form method="post" action="` + esc(r.URL.Path) + `">`)
+		b.WriteString(`<input type="hidden" name="_scope" value="` + esc(strings.Join(groups, ",")) + `">`)
+		for _, group := range groups {
+			b.WriteString(`<div class="card"><h2>` + esc(group) + `</h2><div class="form-grid">`)
+			for _, f := range byGroup[group] {
+				b.WriteString(fieldHTML(f))
+			}
+			b.WriteString(`</div></div>`)
+		}
+		b.WriteString(`<div class="card save-bar"><button class="primary" type="submit">保存设置</button>
+<p class="muted">保存到 data/config.json，优先于环境变量；engine 下一轮扫描自动生效。
+后台账号密码仅由环境变量 ADMIN_USERNAME / ADMIN_PASSWORD 控制。</p></div></form>`)
+		renderPage(w, settingsTitles[active], active, b.String())
+	}
+}
+
+func fieldHTML(f FieldMeta) string {
+	label := esc(f.Label) + ` <code>` + esc(f.Key) + `</code>`
+	switch {
+	case f.Kind == "bool":
+		checked := ""
+		if f.Value == "true" {
+			checked = " checked"
+		}
+		return `<label class="check"><input type="checkbox" name="` + esc(f.Key) + `"` + checked + `><span>` + label + `</span></label>`
+	case f.Secret:
+		placeholder := "未设置"
+		if f.IsSet {
+			placeholder = "已设置，留空不修改"
+		}
+		return `<label>` + label + `<input name="` + esc(f.Key) +
+			`" type="password" placeholder="` + placeholder + `" autocomplete="off"></label>`
+	case f.Kind == "int":
+		return `<label>` + label + `<input name="` + esc(f.Key) +
+			`" type="number" value="` + esc(f.Value) + `"></label>`
+	default:
+		return `<label>` + label + `<input name="` + esc(f.Key) +
+			`" value="` + esc(f.Value) + `"></label>`
+	}
+}
+
+func handleSettingsSave(w http.ResponseWriter, r *http.Request) {
+	cfg := LoadConfig()
+	_ = r.ParseForm()
+	scope := map[string]bool{}
+	for _, g := range strings.Split(r.FormValue("_scope"), ",") {
+		if g = strings.TrimSpace(g); g != "" {
+			scope[g] = true
+		}
+	}
+	updates := map[string]any{}
+	for _, f := range cfg.EditableFields() {
+		if len(scope) > 0 && !scope[f.Group] {
+			continue // 分页表单只更新本页字段，避免其它组 bool 被清零
+		}
+		raw, present := r.Form[f.Key]
+		switch {
+		case f.Kind == "bool":
+			updates[f.Key] = present && len(raw) > 0
+		case f.Secret:
+			if present && strings.TrimSpace(raw[0]) != "" {
+				updates[f.Key] = strings.TrimSpace(raw[0])
+			}
+		case f.Kind == "int":
+			if present {
+				if n, err := strconv.Atoi(strings.TrimSpace(raw[0])); err == nil {
+					updates[f.Key] = n
+				}
+			}
+		default:
+			if present {
+				updates[f.Key] = strings.TrimSpace(raw[0])
+			}
+		}
+	}
+	back := r.URL.Path
+	if err := SaveConfigUpdates(updates); err != nil {
+		redirectMsg(w, r, back, "保存失败: "+err.Error())
+		return
+	}
+	redirectMsg(w, r, back, "设置已保存")
+}
+
+// --- 出口管理 ---
+
+func handleExitsPage(w http.ResponseWriter, r *http.Request) {
+	cfg := LoadConfig()
+	state := LoadState()
+	var b strings.Builder
+	b.WriteString(flashHTML(r))
+
+	// 策略表单
+	b.WriteString(`<div class="card"><h2>出口策略</h2>
+<form method="post" action="/exits/strategy"><div class="form-grid">
+<label>策略
+<select name="EXIT_STRATEGY">`)
+	for _, opt := range []struct{ value, label string }{
+		{"direct_first", "direct_first（直连优先，失败切代理）"},
+		{"round_robin", "round_robin（出口轮询）"},
+		{"pinned", "pinned（指定一条出口）"},
+	} {
+		selected := ""
+		if cfg.ExitStrategy == opt.value {
+			selected = " selected"
+		}
+		b.WriteString(`<option value="` + opt.value + `"` + selected + `>` + esc(opt.label) + `</option>`)
+	}
+	b.WriteString(`</select></label>
+<label>pinned 指定出口
+<select name="EXIT_PINNED_ID"><option value="">（未指定）</option>`)
+	for _, e := range cfg.Exits {
+		selected := ""
+		if cfg.ExitPinnedID == e.ID {
+			selected = " selected"
+		}
+		b.WriteString(`<option value="` + esc(e.ID) + `"` + selected + `>` +
+			esc(e.ID+" "+e.Note) + `</option>`)
+	}
+	b.WriteString(`</select></label>
+<label>自动健康检测间隔（秒，0=关）<input name="EXIT_HEALTH_INTERVAL" type="number" value="` +
+		strconv.Itoa(cfg.ExitHealthInterval) + `"></label>
+</div><div class="actions">
+<button class="primary" type="submit">保存策略</button>
+</div></form>
+<form method="post" action="/exits/test" class="inline">
+<button type="submit">一键测试全部出口</button>
+</form>
+<p class="muted">健康检测经代理查询出口 IP 与延迟，并请求 LET 首页判断能否打开；
+失效出口在轮换时自动跳过（pinned 除外）。AI / TG 的出口方式分别在「AI 设置」「Telegram」页配置。</p>
+</div>`)
+
+	// 出口表格
+	b.WriteString(`<div class="card"><h2>出口列表（` + strconv.Itoa(len(cfg.Exits)) + `）</h2>`)
+	if len(cfg.Exits) == 0 {
+		b.WriteString(`<p class="muted">暂无出口，抓取将直连。可在下方添加，或用环境变量 EXIT_PROXIES 设置默认出口。</p>`)
+	} else {
+		b.WriteString(`<div class="table-wrap"><table class="list exits">
+<tr><th>名称</th><th>类型</th><th>地址</th><th>出口 IP</th><th>延迟</th><th>状态</th><th>操作</th></tr>`)
+		for _, e := range cfg.Exits {
+			b.WriteString(exitRowHTML(e, state.HealthOf(e.ID)))
+		}
+		b.WriteString(`</table></div>`)
+	}
+	b.WriteString(`</div>`)
+
+	// 新增出口
+	b.WriteString(`<div class="card"><h2>新增出口</h2>
+<form method="post" action="/exits/add"><div class="form-grid">
+<label>代理 URL（http/https/socks5/socks5h，可带账号密码）
+<input name="url" placeholder="socks5://user:pass@host:1080" required></label>
+<label>备注<input name="note" placeholder="如 香港节点"></label>
+<label class="check"><input type="checkbox" name="enabled" checked><span>启用</span></label>
+</div><div class="actions"><button class="primary" type="submit">添加出口</button></div>
+</form></div>`)
+	renderPage(w, "出口管理", "exits", b.String())
+}
+
+func exitRowHTML(e Exit, health *HealthResult) string {
+	scheme, addr := proxyParts(e.URL)
+	name := e.Note
+	if name == "" {
+		name = e.ID
+	}
+	ip, latency := "-", "-"
+	if health != nil {
+		if health.IP != "" {
+			ip = health.IP
+		}
+		if health.LatencyMS > 0 {
+			latency = strconv.FormatInt(health.LatencyMS, 10) + " ms"
+		}
+	}
+	var b strings.Builder
+	b.WriteString(`<tr><td><div class="exit-name">` + esc(name) + `</div><div class="muted small">` +
+		esc(e.ID) + `</div></td><td>` + esc(scheme) + `</td><td><code>` + esc(addr) +
+		`</code></td><td>` + esc(ip) + `</td><td>` + esc(latency) + `</td><td>` +
+		exitStatusHTML(e, health) + `</td><td class="row-actions">
+<form method="post" action="/exits/test" class="inline"><input type="hidden" name="id" value="` + esc(e.ID) + `"><button type="submit">测试</button></form>
+<form method="post" action="/exits/toggle" class="inline"><input type="hidden" name="id" value="` + esc(e.ID) + `"><button type="submit">` +
+		map[bool]string{true: "禁用", false: "启用"}[e.Enabled] + `</button></form>
+<form method="post" action="/exits/delete" class="inline" onsubmit="return confirm('确认删除该出口？')"><input type="hidden" name="id" value="` + esc(e.ID) + `"><button class="danger" type="submit">删除</button></form>
+</td></tr>`)
+
+	checked := ""
+	if e.Enabled {
+		checked = " checked"
+	}
+	b.WriteString(`<tr class="edit-row"><td colspan="7"><details><summary>编辑</summary>
+<form method="post" action="/exits/update">
+<input type="hidden" name="id" value="` + esc(e.ID) + `"><div class="form-grid">
+<label>新代理 URL（留空不修改）<input name="url" placeholder="` + esc(MaskProxyURL(e.URL)) + `"></label>
+<label>备注<input name="note" value="` + esc(e.Note) + `"></label>
+<label class="check"><input type="checkbox" name="enabled"` + checked + `><span>启用</span></label>
+</div><div class="actions"><button class="primary" type="submit">保存</button></div>
+</form></details></td></tr>`)
+	return b.String()
+}
+
+// proxyParts 拆代理 URL 为类型与地址（地址不含密码）。
+func proxyParts(raw string) (scheme, addr string) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "-", MaskProxyURL(raw)
+	}
+	addr = u.Host
+	if u.User != nil && u.User.Username() != "" {
+		addr = u.User.Username() + "@" + u.Host
+	}
+	return strings.ToUpper(u.Scheme), addr
+}
+
+func exitStatusHTML(e Exit, h *HealthResult) string {
+	if !e.Enabled {
+		return `<span class="dot dot-idle"></span>已禁用`
+	}
+	if h == nil {
+		return `<span class="dot dot-idle"></span>未检测`
+	}
+	if h.OK {
+		return `<span class="dot dot-ok"></span>正常`
+	}
+	text := "失效"
+	if h.LETStatus > 0 && !h.LETOK {
+		text = "LET 打不开"
+	}
+	title := h.Error
+	if h.CheckedAt != "" {
+		title += "（" + shortTime(h.CheckedAt) + "）"
+	}
+	return `<span class="dot dot-bad"></span><span title="` + esc(title) + `">` + text + `</span>`
+}
+
+func nextExitID(exits []Exit) string {
+	max := 0
+	for _, e := range exits {
+		if strings.HasPrefix(e.ID, "exit-") {
+			if n, err := strconv.Atoi(strings.TrimPrefix(e.ID, "exit-")); err == nil && n > max {
+				max = n
+			}
+		}
+	}
+	return "exit-" + strconv.Itoa(max+1)
+}
+
+func saveExits(exits []Exit) error {
+	if exits == nil {
+		exits = []Exit{}
+	}
+	sort.SliceStable(exits, func(i, j int) bool { return exits[i].ID < exits[j].ID })
+	return SaveConfigUpdates(map[string]any{"exits": exits})
+}
+
+func handleExitAdd(w http.ResponseWriter, r *http.Request) {
+	cfg := LoadConfig()
+	_ = r.ParseForm()
+	proxyURL, err := ValidateProxyURL(r.FormValue("url"))
+	if err != nil {
+		redirectMsg(w, r, "/exits", "添加失败: "+err.Error())
+		return
+	}
+	exits := append(cfg.Exits, Exit{
+		ID:      nextExitID(cfg.Exits),
+		URL:     proxyURL,
+		Note:    strings.TrimSpace(r.FormValue("note")),
+		Enabled: r.FormValue("enabled") != "",
+	})
+	if err := saveExits(exits); err != nil {
+		redirectMsg(w, r, "/exits", "保存失败: "+err.Error())
+		return
+	}
+	redirectMsg(w, r, "/exits", "出口已添加")
+}
+
+func handleExitUpdate(w http.ResponseWriter, r *http.Request) {
+	cfg := LoadConfig()
+	_ = r.ParseForm()
+	id := r.FormValue("id")
+	for i := range cfg.Exits {
+		if cfg.Exits[i].ID != id {
+			continue
+		}
+		if raw := strings.TrimSpace(r.FormValue("url")); raw != "" {
+			proxyURL, err := ValidateProxyURL(raw)
+			if err != nil {
+				redirectMsg(w, r, "/exits", "更新失败: "+err.Error())
+				return
+			}
+			cfg.Exits[i].URL = proxyURL
+		}
+		cfg.Exits[i].Note = strings.TrimSpace(r.FormValue("note"))
+		cfg.Exits[i].Enabled = r.FormValue("enabled") != ""
+		if err := saveExits(cfg.Exits); err != nil {
+			redirectMsg(w, r, "/exits", "保存失败: "+err.Error())
+			return
+		}
+		redirectMsg(w, r, "/exits", "出口已更新")
+		return
+	}
+	redirectMsg(w, r, "/exits", "出口不存在")
+}
+
+func handleExitDelete(w http.ResponseWriter, r *http.Request) {
+	cfg := LoadConfig()
+	_ = r.ParseForm()
+	id := r.FormValue("id")
+	var exits []Exit
+	for _, e := range cfg.Exits {
+		if e.ID != id {
+			exits = append(exits, e)
+		}
+	}
+	if err := saveExits(exits); err != nil {
+		redirectMsg(w, r, "/exits", "删除失败: "+err.Error())
+		return
+	}
+	redirectMsg(w, r, "/exits", "出口已删除")
+}
+
+func handleExitToggle(w http.ResponseWriter, r *http.Request) {
+	cfg := LoadConfig()
+	_ = r.ParseForm()
+	id := r.FormValue("id")
+	for i := range cfg.Exits {
+		if cfg.Exits[i].ID == id {
+			cfg.Exits[i].Enabled = !cfg.Exits[i].Enabled
+		}
+	}
+	if err := saveExits(cfg.Exits); err != nil {
+		redirectMsg(w, r, "/exits", "保存失败: "+err.Error())
+		return
+	}
+	redirectMsg(w, r, "/exits", "出口状态已切换")
+}
+
+func handleExitTest(w http.ResponseWriter, r *http.Request) {
+	cfg := LoadConfig()
+	state := LoadState()
+	em := &ExitManager{Cfg: cfg, State: state}
+	_ = r.ParseForm()
+	id := r.FormValue("id")
+	ctx := r.Context()
+	if id != "" {
+		if e := cfg.FindExit(id); e != nil {
+			result := em.CheckExitHealth(ctx, *e)
+			state.SetHealth(id, result)
+			redirectMsg(w, r, "/exits", "出口 "+id+" 检测完成")
+			return
+		}
+		redirectMsg(w, r, "/exits", "出口不存在")
+		return
+	}
+	em.CheckAllHealth(ctx)
+	redirectMsg(w, r, "/exits", "全部出口检测完成")
+}
+
+func handleStrategySave(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	updates := map[string]any{
+		"EXIT_STRATEGY":  r.FormValue("EXIT_STRATEGY"),
+		"EXIT_PINNED_ID": r.FormValue("EXIT_PINNED_ID"),
+	}
+	if n, err := strconv.Atoi(r.FormValue("EXIT_HEALTH_INTERVAL")); err == nil {
+		updates["EXIT_HEALTH_INTERVAL"] = n
+	}
+	if err := SaveConfigUpdates(updates); err != nil {
+		redirectMsg(w, r, "/exits", "保存失败: "+err.Error())
+		return
+	}
+	redirectMsg(w, r, "/exits", "策略已保存")
+}
+
+// --- 页面骨架 ---
+
+func esc(s string) string { return html.EscapeString(s) }
+
+func orDash(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "-"
+	}
+	return s
+}
+
+// shortTime 把 RFC3339 时间转成本地 "01-02 15:04" 显示，解析失败原样返回。
+func shortTime(s string) string {
+	if s == "" {
+		return ""
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.Local().Format("01-02 15:04")
+	}
+	return s
+}
+
+func flashHTML(r *http.Request) string {
+	msg := r.URL.Query().Get("msg")
+	if msg == "" {
+		return ""
+	}
+	return `<p class="flash">` + esc(msg) + `</p>`
+}
+
+func redirectMsg(w http.ResponseWriter, r *http.Request, path, msg string) {
+	http.Redirect(w, r, path+"?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+}
+
+var navItems = []struct{ key, label, href string }{
+	{"dashboard", "仪表盘", "/"},
+	{"exits", "出口管理", "/exits"},
+	{"ai", "AI 设置", "/settings/ai"},
+	{"telegram", "Telegram", "/settings/telegram"},
+	{"scan", "扫描设置", "/settings/scan"},
+	{"logs", "日志", "/logs"},
+}
+
+func renderPage(w http.ResponseWriter, title, active, body string) {
+	var nav strings.Builder
+	for _, item := range navItems {
+		class := ""
+		if item.key == active {
+			class = ` class="active"`
+		}
+		nav.WriteString(`<a href="` + item.href + `"` + class + `>` + item.label + `</a>`)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprintf(w, `<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>%s - LowEndTalk_Bot</title>
+<style>%s</style></head><body>
+<div class="topbar"><button class="burger" onclick="document.body.classList.toggle('nav-open')" aria-label="菜单">☰</button><span class="brand">LowEndTalk_Bot</span></div>
+<div class="scrim" onclick="document.body.classList.remove('nav-open')"></div>
+<aside class="sidebar">
+<div class="brand">LowEndTalk_Bot</div>
+<nav>%s</nav>
+<form method="post" action="/logout" class="logout"><button type="submit">退出登录</button></form>
+<div class="side-foot">作者 Alilang</div>
+</aside>
+<main><h1 class="page-title">%s</h1>%s</main>
+</body></html>`, esc(title), adminCSS, nav.String(), esc(title), body)
+}
+
+func renderLogin(w http.ResponseWriter, body string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprintf(w, `<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录 - LowEndTalk_Bot</title>
+<style>%s</style></head><body class="login-page">%s</body></html>`, adminCSS, body)
+}
+
+// 冷灰蓝单色主题：深灰蓝背景、几乎无彩色，仅状态点用绿/红。
+const adminCSS = `
+*{box-sizing:border-box}
+body{font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:#0f141b;color:#ccd7e4;margin:0;font-size:14px}
+a{color:#a9c2dc;text-decoration:none}
+a:hover{text-decoration:underline}
+.muted{color:#7f8ea3;font-size:13px}
+.small{font-size:12px}
+.err{color:#d98a86}
+code{background:#1a2330;color:#9db4cc;padding:2px 6px;border-radius:4px;font-size:12px;word-break:break-all}
+h1{font-size:22px;margin:0 0 6px;font-weight:600}
+h2{font-size:15px;margin:0 0 14px;font-weight:600;color:#dde7f2}
+.page-title{margin-bottom:18px}
+/* 侧栏 */
+.sidebar{position:fixed;inset:0 auto 0 0;width:208px;background:#121922;border-right:1px solid #223041;display:flex;flex-direction:column;padding:20px 0;z-index:30}
+.sidebar .brand{font-weight:700;font-size:16px;padding:0 20px 18px;color:#e4edf7}
+.sidebar nav{display:flex;flex-direction:column;gap:2px;padding:0 10px}
+.sidebar nav a{color:#93a5ba;padding:9px 12px;border-radius:6px;border-left:2px solid transparent}
+.sidebar nav a:hover{background:#182130;text-decoration:none;color:#ccd7e4}
+.sidebar nav a.active{background:#1a2534;color:#e4edf7;border-left-color:#7e9cbd}
+.sidebar .logout{margin:auto 20px 0}
+.sidebar .logout button{width:100%}
+.side-foot{color:#5b6b7f;font-size:12px;padding:14px 20px 0}
+.topbar{display:none}
+.scrim{display:none}
+main{margin-left:208px;padding:26px 30px 48px;max-width:1180px}
+/* 卡片与统计 */
+.card{background:#151c26;border:1px solid #223041;border-radius:8px;padding:18px 20px;margin-bottom:16px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:16px}
+.stat{background:#151c26;border:1px solid #223041;border-radius:8px;padding:14px 16px}
+.stat-label{color:#7f8ea3;font-size:12px;display:flex;align-items:center;gap:6px}
+.stat-value{font-size:20px;font-weight:600;color:#e4edf7;margin:6px 0 2px;word-break:break-all}
+.stat-sub{color:#66788e;font-size:12px}
+.cols{display:grid;grid-template-columns:1fr 1.4fr;gap:16px;align-items:start}
+.cols .card{margin-bottom:0}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}
+.dot-ok{background:#3fb96b}.dot-bad{background:#d9534f}.dot-idle{background:#5b6b7f}
+/* 表格与列表 */
+table.kv{border-collapse:collapse;width:100%}
+table.kv th{text-align:left;padding:6px 16px 6px 0;color:#7f8ea3;font-weight:500;vertical-align:top;white-space:nowrap}
+table.kv td{padding:6px 0;word-break:break-all}
+.table-wrap{overflow-x:auto}
+table.list{width:100%;border-collapse:collapse;font-size:13px;min-width:640px}
+table.list th{text-align:left;padding:8px 10px;color:#7f8ea3;font-weight:500;border-bottom:1px solid #223041;white-space:nowrap}
+table.list td{padding:9px 10px;border-bottom:1px solid #1b2534;vertical-align:middle}
+table.list tr.edit-row td{padding:4px 10px 10px;border-bottom:1px solid #223041}
+.exit-name{color:#e4edf7}
+.row-actions{white-space:nowrap}
+.push-list{list-style:none;margin:0;padding:0}
+.push-list li{display:flex;justify-content:space-between;gap:14px;padding:9px 0;border-bottom:1px solid #1b2534}
+.push-list li:last-child{border-bottom:none}
+.push-main{min-width:0}
+.push-summary{color:#7f8ea3;font-size:12px;margin-top:2px;word-break:break-all}
+.push-time{color:#66788e;font-size:12px;white-space:nowrap;padding-top:2px}
+/* 表单 */
+.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 22px}
+label{display:block;margin:8px 0;font-size:13px;color:#a9bccd}
+label.check{display:flex;align-items:center;gap:8px;padding-top:22px}
+input,select{width:100%;padding:8px 10px;margin-top:5px;background:#0f141b;border:1px solid #2a3a4f;border-radius:6px;color:#dde7f2;font-size:13px}
+input:focus,select:focus{outline:none;border-color:#54708f}
+label.check input{width:auto;margin:0;accent-color:#54708f}
+button{padding:7px 16px;border:1px solid #2a3a4f;background:#1a2330;color:#ccd7e4;border-radius:6px;cursor:pointer;font-size:13px}
+button:hover{background:#212e40}
+button.primary{background:#2c4258;border-color:#3a5878;color:#eaf2fa}
+button.primary:hover{background:#35506b}
+button.danger{color:#d98a86}
+button.block{width:100%;margin-top:14px;padding:10px}
+form.inline{display:inline-block;margin-right:6px}
+.actions{margin:12px 0 2px;display:flex;gap:8px;flex-wrap:wrap}
+.save-bar{display:flex;align-items:center;gap:18px}
+.save-bar p{margin:0}
+.flash{background:#182130;border:1px solid #2a3a4f;border-left:3px solid #54708f;padding:10px 14px;border-radius:6px;margin:0 0 16px}
+details summary{cursor:pointer;color:#7f8ea3;font-size:12px;padding:2px 0}
+/* 登录 */
+.login-page{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:16px}
+.login-card{background:#151c26;border:1px solid #223041;border-radius:8px;padding:28px;width:100%;max-width:360px}
+/* 手机端 */
+@media (max-width:820px){
+  .topbar{display:flex;align-items:center;gap:12px;position:fixed;inset:0 0 auto 0;height:50px;background:#121922;border-bottom:1px solid #223041;padding:0 14px;z-index:40}
+  .topbar .brand{font-weight:700;color:#e4edf7}
+  .burger{padding:5px 11px;font-size:15px}
+  .sidebar{transform:translateX(-100%);transition:transform .2s}
+  body.nav-open .sidebar{transform:none}
+  body.nav-open .scrim{display:block;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:25}
+  main{margin-left:0;padding:68px 14px 40px}
+  .stats{grid-template-columns:1fr 1fr}
+  .cols{grid-template-columns:1fr}
+  .cols .card{margin-bottom:16px}
+  .form-grid{grid-template-columns:1fr}
+  label.check{padding-top:4px}
+  .save-bar{flex-direction:column;align-items:stretch}
+}
+`

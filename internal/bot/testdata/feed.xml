@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>Offers — LowEndTalk</title>
+    <link>https://lowendtalk.com/</link>
+    <pubDate>Wed, 30 Dec 2026 01:00:22 +0000</pubDate>
+    <atom:link href="https://lowendtalk.com/categories/offers/feed.rss" rel="self" type="application/rss+xml"/>
+    <item>
+      <title>ExampleHost | 2GB KVM $12/year in Frankfurt</title>
+      <link>https://lowendtalk.com/discussion/900001/example-host-2gb-kvm</link>
+      <pubDate>Wed, 30 Dec 2026 06:00:00 +0000</pubDate>
+      <category>Offers</category>
+      <dc:creator>ExampleHost</dc:creator>
+      <guid isPermaLink="false">900001@/discussions</guid>
+      <description><![CDATA[<p>2GB KVM in Frankfurt for $12/year.</p><p><a href="https://lowendtalk.com/discussion/900001/example-host-2gb-kvm">Read the discussion</a></p>]]></description>
+    </item>
+    <item>
+      <title>SampleVPS - 4GB RAM $24/year Tokyo</title>
+      <link>https://lowendtalk.com/discussion/900002/sample-vps</link>
+      <pubDate>Tue, 29 Dec 2026 20:00:00 +0000</pubDate>
+      <category>Offers</category>
+      <dc:creator>SampleVPS</dc:creator>
+      <guid isPermaLink="false">900002@/discussions</guid>
+      <description><![CDATA[<p>Tokyo deal.</p>]]></description>
+    </item>
+    <item>
+      <title>GuidOnly Host deal</title>
+      <link>https://lowendtalk.com/discussion/guid-only-slug</link>
+      <pubDate>Mon, 28 Dec 2026 10:00:00 +0000</pubDate>
+      <category>Offers</category>
+      <dc:creator>GuidHost</dc:creator>
+      <guid isPermaLink="false">900003@/discussions</guid>
+      <description><![CDATA[<p>Guid fallback id.</p>]]></description>
+    </item>
+  </channel>
+</rss>
