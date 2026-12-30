@@ -234,3 +234,23 @@ func TestLogsPageOnlyRuntimeLog(t *testing.T) {
 		}
 	}
 }
+
+func TestThemeToggle(t *testing.T) {
+	for _, want := range []string{`html[data-theme="light"]`, "--bg:#f4f6f9", ".theme-btn"} {
+		if !strings.Contains(adminCSS, want) {
+			t.Fatalf("adminCSS 应包含 %q", want)
+		}
+	}
+	t.Setenv("DATA_DIR", t.TempDir())
+	t.Setenv("ADMIN_USERNAME", "admin")
+	t.Setenv("ADMIN_PASSWORD", "secret-pass")
+	handler := NewAdminHandler()
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/login", nil))
+	body := rec.Body.String()
+	for _, want := range []string{"let-theme", "prefers-color-scheme", "toggleTheme", "theme-btn"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("登录页应包含主题切换 %q", want)
+		}
+	}
+}
