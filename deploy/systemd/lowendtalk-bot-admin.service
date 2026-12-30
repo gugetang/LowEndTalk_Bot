@@ -1,0 +1,25 @@
+# LowEndTalk_Bot admin 单独服务（与 engine 分开部署时用；单服务部署用 lowendtalk-bot.service）。
+# 作者：Alilang
+[Unit]
+Description=LowEndTalk_Bot admin (web UI, port 2918)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lowendtalk
+Group=lowendtalk
+WorkingDirectory=/var/lib/lowendtalk-bot
+EnvironmentFile=/etc/lowendtalk-bot/.env
+Environment=DATA_DIR=/var/lib/lowendtalk-bot/data
+ExecStart=/usr/local/bin/lowendtalk_bot admin
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/lowendtalk-bot
+
+[Install]
+WantedBy=multi-user.target

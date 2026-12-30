@@ -23,35 +23,105 @@
 - **AI / TG 出口独立配置**：分别可选直连 / 跟随出口策略 / 指定出口（默认直连）。
 - **网页后台**：账号密码登录，改 AI / TG / 扫描 / 出口参数（保存到 `data/config.json`，优先于环境变量），查看推送历史与 engine 状态。
 
-## 部署（Docker Compose）
+## 部署
+
+镜像与二进制均支持多架构：`linux/amd64`、`linux/arm64`、`linux/arm/v7`（树莓派等）。
+五种部署方式任选其一，配置都是 `.env`（参考 `.env.example`，改 `ADMIN_PASSWORD`、`TG_BOT_TOKEN`、`TG_CHAT_ID`、`AI_*` 等），
+数据（`config.json` / `state.json`）存放在数据目录。打开后台：`http://服务器IP:2918`，用 `.env` 中的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 登录。
+
+### 方式一：Docker Compose（双容器）
 
 ```bash
-cp .env.example .env   # 修改 ADMIN_PASSWORD、TG_BOT_TOKEN、TG_CHAT_ID、AI_* 等
-docker compose up -d --build
+cp .env.example .env
+docker compose up -d        # 拉多架构镜像 gugetang/lowendtalk_bot，自动匹配本机架构
+# 本地构建：docker compose up -d --build
 ```
 
-双容器同镜像 `gugetang/lowendtalk_bot`：
+双容器同镜像：
 
 | 容器 | command | 说明 |
 | --- | --- | --- |
 | `LowEndTalk_Bot` | `engine` | 定时扫描推送 |
 | `LowEndTalk_Bot_admin` | `admin` | 网页后台，端口 2918 |
 
-数据（`config.json` / `state.json`）存放在 `./data` 卷中，两容器共享。
+数据存放在 `./data` 卷中，两容器共享。镜像也发布在 GHCR：`ghcr.io/gugetang/lowendtalk_bot:latest`，把 compose 里 `image` 换掉即可。
 
-打开后台：`http://服务器IP:2918`，用 `.env` 中的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 登录。
+### 方式二：Docker 单容器
 
-## 本地运行
+engine + admin 同进程（`all` 命令），一个容器搞定：
+
+```bash
+cp .env.example .env
+docker compose -f docker-compose.single.yml up -d
+# 或纯 docker 命令：
+docker run -d --name LowEndTalk_Bot --restart unless-stopped \
+  --env-file .env -p 2918:2918 -v "$PWD/data:/app/data" \
+  gugetang/lowendtalk_bot:latest all
+```
+
+分开跑也可以：把最后的 `all` 换成 `engine` 或 `admin`，各起一个容器、共享同一 `data` 卷（等同方式一）。
+
+### 方式三：二进制 + systemd（一键安装）
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/gugetang/LowEndTalk_Bot/main/install.sh | sudo sh
+```
+
+脚本自动检测架构（amd64 / arm64 / armv7）、从 GitHub Release 下载对应二进制并校验 sha256、
+建系统用户 `lowendtalk` 与目录、生成 `/etc/lowendtalk-bot/.env` 模板（已有不覆盖）、
+安装并启用 systemd 服务 `lowendtalk-bot`。装完编辑配置再重启：
+
+```bash
+sudo vi /etc/lowendtalk-bot/.env
+sudo systemctl restart lowendtalk-bot
+journalctl -u lowendtalk-bot -f     # 看日志
+```
+
+指定版本：`LET_BOT_VERSION=v1.0.0` 前置到命令。手动下载则到
+[Releases](https://github.com/gugetang/LowEndTalk_Bot/releases) 取
+`lowendtalk_bot_<版本>_linux_<arch>.tar.gz`，解压后把二进制放 `/usr/local/bin/`，
+unit 文件在包内 `deploy/systemd/`（单服务 `lowendtalk-bot.service`，
+或 engine/admin 分开的 `lowendtalk-bot-engine.service` + `lowendtalk-bot-admin.service`）。
+
+不用 systemd 直接跑：
+
+```bash
+set -a; . ./.env; set +a            # 把 .env 载入环境变量
+DATA_DIR=./data ./lowendtalk_bot all
+```
+
+### 方式四：源码构建
 
 需要 Go 1.24+：
 
 ```bash
-go build -o lowendtalk_bot .
-./lowendtalk_bot engine            # 定时扫描推送
+go build -trimpath -ldflags="-s -w" -o lowendtalk_bot .
+./lowendtalk_bot all                  # engine + admin 同进程
+./lowendtalk_bot engine               # 只定时扫描推送
 ./lowendtalk_bot engine --once --dry-run   # 只扫一轮并打印将要推送的消息
-./lowendtalk_bot admin             # 网页后台（2918）
-go test ./...                      # 运行测试
+./lowendtalk_bot admin                # 只网页后台（2918）
+go test ./...                         # 运行测试
 ```
+
+交叉编译其他架构：`GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o lowendtalk_bot .`
+（armv7 用 `GOARCH=arm GOARM=7`）。
+
+### 方式五：1Panel / 宝塔等面板
+
+面板里新建 Compose 项目（1Panel：容器 → 编排；宝塔：Docker → Compose），
+把仓库的 `docker-compose.yml`（或单容器版 `docker-compose.single.yml`）内容粘贴进去，
+同目录放好 `.env` 后启动即可，镜像会自动拉对应架构。
+
+### 发布流程（维护者）
+
+打 tag `v*` 触发 `.github/workflows/release.yml`：buildx 构建
+`linux/amd64,linux/arm64,linux/arm/v7` 多架构镜像推 GHCR
+（仓库 Secrets 配了 `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN` 时同时推 Docker Hub
+`gugetang/lowendtalk_bot`），并用 GoReleaser（`.goreleaser.yaml`）发布三架构二进制 + `checksums.txt`。
+
+> 注意：`.github/workflows/release.yml` 需仓库管理员在 GitHub 网页手动添加
+> （仓库页 Add file → Create new file，路径填 `.github/workflows/release.yml`，粘贴仓库内同名文件内容），
+> Muse 的 GitHub 应用没有 workflows 权限，推不上来。
 
 ## 出口配置说明
 

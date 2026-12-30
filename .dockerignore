@@ -1,0 +1,10 @@
+.git
+.github
+.env
+data/
+screenshots/
+dist/
+lowendtalk_bot
+*.tmp
+*.tar.gz
+checksums.txt

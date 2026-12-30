@@ -1,0 +1,61 @@
+# LowEndTalk_Bot 二进制发布配置（GoReleaser v2，作者：Alilang）
+# tag 触发时由 .github/workflows/release.yml 调用，产出三架构 tar.gz + checksums.txt。
+# 本地试跑：goreleaser release --snapshot --clean（产物在 dist/）
+version: 2
+
+project_name: lowendtalk_bot
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: lowendtalk_bot
+    main: .
+    binary: lowendtalk_bot
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+      - arm
+    goarm:
+      - "7"
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+
+archives:
+  - id: default
+    formats: [tar.gz]
+    # 文件名与 install.sh 约定一致：lowendtalk_bot_<版本>_linux_<arch>.tar.gz，arm 显示 armv7
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ if eq .Arch "arm" }}armv7{{ else }}{{ .Arch }}{{ end }}
+    files:
+      - README.md
+      - .env.example
+      - install.sh
+      - deploy/systemd/*.service
+      - docker-compose.yml
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+
+release:
+  github:
+    owner: gugetang
+    name: LowEndTalk_Bot
+  draft: false
+  prerelease: auto

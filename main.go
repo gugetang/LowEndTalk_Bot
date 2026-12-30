@@ -5,6 +5,7 @@
 //	lowendtalk_bot engine            定时扫描推送
 //	lowendtalk_bot engine --once     只扫描一轮（可加 --dry-run 只打印不推送）
 //	lowendtalk_bot admin             启动网页后台（默认 2918 端口）
+//	lowendtalk_bot all               同进程同时跑 engine + admin（单容器/单服务部署）
 //	lowendtalk_bot version           显示版本
 //
 // 作者：Alilang
@@ -22,7 +23,8 @@ import (
 	"lowendtalk_bot/internal/bot"
 )
 
-const version = "1.0.0"
+// version 可在构建时用 -ldflags "-X main.version=vX.Y.Z" 注入（release 构建）。
+var version = "1.0.0"
 
 func main() {
 	log.SetFlags(log.LstdFlags)
@@ -60,6 +62,19 @@ func main() {
 		if err := bot.RunAdmin(ctx); err != nil {
 			log.Fatalf("admin 退出: %v", err)
 		}
+	case "all":
+		// 单进程双角色：任一退出则取消另一个，适合单容器/单个 systemd 服务部署。
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		errCh := make(chan error, 2)
+		go func() { errCh <- bot.RunEngine(ctx) }()
+		go func() { errCh <- bot.RunAdmin(ctx) }()
+		if err := <-errCh; err != nil {
+			cancel()
+			log.Fatalf("all 退出: %v", err)
+		}
+		cancel()
+		<-errCh
 	case "version", "--version", "-v":
 		fmt.Printf("LowEndTalk_Bot %s（作者 Alilang）\n", version)
 	default:
@@ -74,6 +89,7 @@ func usage() {
 用法:
   lowendtalk_bot engine [--once] [--dry-run]   扫描推送
   lowendtalk_bot admin                          网页后台（2918）
+  lowendtalk_bot all                            同进程 engine + admin
   lowendtalk_bot version                        版本
 `, version)
 }

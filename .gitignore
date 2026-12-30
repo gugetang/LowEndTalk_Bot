@@ -3,3 +3,4 @@ data/
 screenshots/
 lowendtalk_bot
 *.tmp
+dist/
