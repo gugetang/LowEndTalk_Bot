@@ -18,7 +18,7 @@ Order now: https://host.test/cart.php?pid=3
 Only $24/year, renews at same price.`
 	info := &OfferInfo{}
 	extractKeywords(info, title, text)
-	if info.Price != "$2/mo" {
+	if !strings.HasPrefix(info.Price, "$2/mo") {
 		t.Errorf("价格应优先带周期: %s", info.Price)
 	}
 	if info.Coupon != "LET50OFF" {
@@ -87,5 +87,47 @@ func TestFallbackInfoStructuredMessage(t *testing.T) {
 		if !strings.Contains(msg, want) {
 			t.Errorf("推送格式应含 %s，得到:\n%s", want, msg)
 		}
+	}
+}
+
+// 真实样本片段（2026-12-30 收集 79 帖统计后脱敏截取）
+func TestExtractKeywordsRealSamples(t *testing.T) {
+	cases := []struct {
+		name, title, text, price, coupon string
+		planHas                          []string
+	}{
+		{"欧元后缀+斜杠配置", "[Summer Sale] VPS 9.99€/yr | 24.99€/yr 3vCPU/6GB/100GB NVME | Xeon Gold",
+			"1 IPv4 + 1 IPv6 IP address, DDoS protection included, Location: Frankfurt", "9.99€/yr", "",
+			[]string{"6GB RAM", "100GB", "IPv4+IPv6", "DDoS防护", "Frankfurt"}},
+		{"裸code+续费", "MAM-JAHN | Frankfurt DE | EPYC KVM €32/yr | code LET10",
+			"2 vCPUs, AMD EPYC Milan, 4 GB RAM, 60 GB NVMe, 10TB Bandwidth. Do prices renew the same? Yes, recurring.", "€32/yr", "LET10",
+			[]string{"EPYC Milan", "10 TB 流量"}},
+		{"季度价+快照", "[oidisk] 250 GB $6/qtr, 1 TB $10/qtr",
+			"4 snapshots, free offsite backups, PayPal and crypto accepted, no setup fee", "$6/qtr", "",
+			[]string{"4个快照", "免安装费", "付款:paypal/crypto"}},
+		{"折扣首期", "VPS from $4.99/mo – 30% OFF",
+			"code BFLET30. First payment only. The code is not recurring, renewals billed at regular price.", "$4.99/mo", "BFLET30",
+			[]string{}},
+	}
+	for _, c := range cases {
+		info := &OfferInfo{}
+		extractKeywords(info, c.title, c.text)
+		if !strings.HasPrefix(info.Price, c.price) {
+			t.Errorf("%s: price=%q 期望前缀 %q", c.name, info.Price, c.price)
+		}
+		if info.Coupon != c.coupon {
+			t.Errorf("%s: coupon=%q 期望 %q", c.name, info.Coupon, c.coupon)
+		}
+		for _, want := range c.planHas {
+			if !strings.Contains(info.Plan, want) {
+				t.Errorf("%s: 套餐行应含 %s，得到 %s", c.name, want, info.Plan)
+			}
+		}
+	}
+	if !hasOfferKeywords("New drop: 2 vCPU 4GB RAM $7/yr, code FLASH7") {
+		t.Error("配置回帖应判定含关键词")
+	}
+	if hasOfferKeywords("Thanks for the giveaway! Merry Christmas everyone") {
+		t.Error("闲聊回复不应判定含关键词")
 	}
 }

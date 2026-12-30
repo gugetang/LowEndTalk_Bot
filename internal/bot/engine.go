@@ -20,6 +20,7 @@ type ScanResult struct {
 	Recent          int
 	Pushed          int
 	Repushed        int
+	ReplyPushed     int
 	SkippedOld      int
 	SkippedNonOffer int
 	SkippedRetry    int // 退避未到期跳过
@@ -29,8 +30,8 @@ type ScanResult struct {
 }
 
 func (r *ScanResult) String() string {
-	return fmt.Sprintf("列表 %d 帖，窗口内 %d，推送 %d，重推 %d，过期跳过 %d，非优惠跳过 %d，退避跳过 %d，失败 %d，被拦截=%v，出口=%s",
-		r.Found, r.Recent, r.Pushed, r.Repushed, r.SkippedOld, r.SkippedNonOffer,
+	return fmt.Sprintf("列表 %d 帖，窗口内 %d，推送 %d，重推 %d，回帖补推 %d，过期跳过 %d，非优惠跳过 %d，退避跳过 %d，失败 %d，被拦截=%v，出口=%s",
+		r.Found, r.Recent, r.Pushed, r.Repushed, r.ReplyPushed, r.SkippedOld, r.SkippedNonOffer,
 		r.SkippedRetry, r.Failed, r.Blocked, r.ExitUsed)
 }
 
@@ -70,11 +71,30 @@ func ScanOnce(ctx context.Context, cfg *Config, state *State, em *ExitManager, o
 	result.Found = len(posts)
 	recent := FilterRecent(posts, cfg.PostLookbackDays, now)
 	result.Recent = len(recent)
+	if cfg.ReplyWatch {
+		// 回帖补推候选：已推送、最后回复在补推窗口内的帖（首帖可早于 lookback）
+		inRecent := map[string]bool{}
+		for _, post := range recent {
+			inRecent[post.ID] = true
+		}
+		for _, post := range posts {
+			if inRecent[post.ID] || !state.IsPushed(post.ID) {
+				continue
+			}
+			last := post.LastReplyAt
+			if last.IsZero() {
+				last = post.PostedAt
+			}
+			if !IsStale(last, cfg.ReplyWindowDays(), now) {
+				recent = append(recent, post)
+			}
+		}
+	}
 
 	// 预筛选：去重 / 重推候选 / 失败上限 / 退避 / 强判定非优惠
 	var jobs []Post
 	for _, post := range recent {
-		if state.IsPushed(post.ID) && !cfg.RepushOnEdit {
+		if state.IsPushed(post.ID) && !cfg.RepushOnEdit && !cfg.ReplyWatch {
 			continue
 		}
 		if !state.IsPushed(post.ID) && state.IsProcessed(post.ID) {
@@ -281,12 +301,13 @@ func pageAllStale(posts []Post, days int, now time.Time) bool {
 
 // postOutcome 是单帖处理结果，由汇总协程统一计数（并发安全）。
 type postOutcome struct {
-	post     Post
-	pushed   bool
-	repushed bool
-	old      bool
-	nonOffer bool
-	err      error
+	post        Post
+	pushed      bool
+	repushed    bool
+	replyPushed int
+	old         bool
+	nonOffer    bool
+	err         error
 }
 
 // runJobs 并发处理帖子：DETAIL_CONCURRENCY 个 worker，详情请求前随机抖动间隔。
@@ -356,8 +377,12 @@ func runJobs(ctx context.Context, cfg *Config, state *State, em *ExitManager,
 		case outcome.repushed:
 			result.Repushed++
 			result.Pushed++
+			result.ReplyPushed += outcome.replyPushed
 		case outcome.pushed:
 			result.Pushed++
+			result.ReplyPushed += outcome.replyPushed
+		case outcome.replyPushed > 0:
+			result.ReplyPushed += outcome.replyPushed
 		case outcome.old:
 			result.SkippedOld++
 		case outcome.nonOffer:
@@ -410,8 +435,10 @@ func processPost(ctx context.Context, cfg *Config, state *State, em *ExitManager
 	}
 	alreadyPushed := state.IsPushed(post.ID)
 
-	// 用首帖发布时间校正时间窗口（列表页只有最后回复时间）
-	if IsStale(detail.PostedAt, cfg.PostLookbackDays, now) {
+	// 用首帖发布时间校正时间窗口（列表页只有最后回复时间）；
+	// 已推送帖开回帖补推时首帖可早于窗口（活动帖持续数天）
+	if IsStale(detail.PostedAt, cfg.PostLookbackDays, now) &&
+		!(alreadyPushed && cfg.ReplyWatch) {
 		outcome.old = true
 		if !opts.DryRun && !alreadyPushed {
 			state.MarkSeen(post.ID, "超出时间窗口")
@@ -426,21 +453,24 @@ func processPost(ctx context.Context, cfg *Config, state *State, em *ExitManager
 	}
 	hash := ContentHash(detail.Text, strings.Join(orderURLs, "\n"))
 
-	// 编辑重推判断：已推送帖只有 EditedAt 与哈希都变化才重推
+	// 编辑重推判断：已推送帖只有 EditedAt 与哈希都变化才重推；
+	// 未重推时检查回帖补推
 	if alreadyPushed {
 		record, _ := state.PushedRecordOf(post.ID)
-		if record.ContentHash == "" {
-			// 旧记录无基线：先建基线，本轮不重推，避免开启后批量误推
-			if !opts.DryRun {
-				state.UpdatePushedMeta(post.ID, hash, detail.EditedAt)
-			}
-			return outcome
-		}
 		editedChanged := !detail.EditedAt.IsZero() &&
 			detail.EditedAt.UTC().Format(time.RFC3339) != record.EditedAt
-		if !editedChanged || hash == record.ContentHash {
-			if editedChanged && !opts.DryRun {
+		repush := cfg.RepushOnEdit && record.ContentHash != "" &&
+			editedChanged && hash != record.ContentHash
+		if !repush {
+			if !opts.DryRun && (record.ContentHash == "" || editedChanged) {
 				state.UpdatePushedMeta(post.ID, hash, detail.EditedAt)
+			}
+			if cfg.ReplyWatch {
+				n, err := checkReplies(ctx, cfg, state, em, post, detail, opts, now)
+				outcome.replyPushed = n
+				if err != nil {
+					outcome.err = err
+				}
 			}
 			return outcome
 		}
@@ -474,6 +504,20 @@ func processPost(ctx context.Context, cfg *Config, state *State, em *ExitManager
 		summary = info.Merchant + " " + info.Price
 	}
 	state.MarkPushedMeta(post.ID, post.Title, post.URL, summary, hash, detail.EditedAt)
+	if cfg.ReplyWatch {
+		// 建回帖基线：推送时已见的最大回复 ID，之后的新回复才补推
+		maxID := ""
+		for _, r := range detail.Replies {
+			if commentIDGreater(r.ID, maxID) {
+				maxID = r.ID
+			}
+		}
+		author := post.Author
+		if author == "" {
+			author = detail.Author
+		}
+		state.UpdateReplyBaseline(post.ID, maxID, author)
+	}
 	outcome.pushed = true
 	if outcome.repushed {
 		log.Printf("已重推编辑帖子 %s: %s", post.ID, post.Title)

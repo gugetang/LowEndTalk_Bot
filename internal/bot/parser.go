@@ -311,6 +311,18 @@ type Detail struct {
 	EditedAt    time.Time // 首帖最后编辑时间（无编辑标记为零值）
 	Pinned      bool
 	Closed      bool
+	Replies     []Reply // 本页回复（不含首帖）
+	MaxPage     int     // 详情分页最大页码，未知为 0
+}
+
+// Reply 是详情页一条回复。
+type Reply struct {
+	ID         string // Comment_<id> 的数字部分
+	Author     string
+	PostedAt   time.Time
+	Text       string
+	Links      []string
+	OrderLinks []Link
 }
 
 // ParseDetail 解析帖子详情页，取首帖正文、链接、作者与时间。
@@ -396,7 +408,56 @@ func ParseDetailAt(body []byte, baseURL string, now time.Time) (*Detail, error) 
 		})
 		detail.OrderLinks = RankOrderLinks(detail.LinkDetails, detail.Author)
 	}
+	detail.MaxPage = parseDetailMaxPage(doc, base)
+	detail.Replies = parseReplies(doc, base, now)
 	return detail, nil
+}
+
+var commentIDRe = regexp.MustCompile(`^Comment_(\d+)$`)
+
+// parseReplies 解析本页回复：id=Comment_<id> 容器内的作者/时间/Message 正文。
+func parseReplies(doc *html.Node, base *url.URL, now time.Time) []Reply {
+	var replies []Reply
+	walk(doc, func(n *html.Node) {
+		if n.Type != html.ElementNode {
+			return
+		}
+		m := commentIDRe.FindStringSubmatch(attr(n, "id"))
+		if m == nil {
+			return
+		}
+		reply := Reply{ID: m[1], Author: extractDetailAuthor(n)}
+		var message *html.Node
+		walk(n, func(c *html.Node) {
+			if c.Type != html.ElementNode {
+				return
+			}
+			if reply.PostedAt.IsZero() && c.Data == "time" {
+				reply.PostedAt = extractTimeNode(c, now)
+			}
+			if message == nil && hasClass(c, "Message") {
+				message = c
+			}
+		})
+		if message != nil {
+			reply.Text = cleanText(renderText(message, base))
+			seen := map[string]bool{}
+			var details []Link
+			collectLinks(message, base, func(link Link) {
+				if link.URL == "" || seen[link.URL] {
+					return
+				}
+				seen[link.URL] = true
+				reply.Links = append(reply.Links, link.URL)
+				details = append(details, link)
+			})
+			reply.OrderLinks = RankOrderLinks(details, reply.Author)
+		}
+		if reply.Text != "" {
+			replies = append(replies, reply)
+		}
+	})
+	return replies
 }
 
 func extractDetailAuthor(scope *html.Node) string {
@@ -877,4 +938,25 @@ func cleanText(s string) string {
 		lines[i] = strings.TrimSpace(spacesRe.ReplaceAllString(line, " "))
 	}
 	return strings.TrimSpace(multiBlankRe.ReplaceAllString(strings.Join(lines, "\n"), "\n\n"))
+}
+
+// parseDetailMaxPage 从详情页分页链接取最大页码（/discussion/<id>/.../pN）。
+func parseDetailMaxPage(doc *html.Node, base *url.URL) int {
+	maxPage := 0
+	walk(doc, func(n *html.Node) {
+		if n.Type != html.ElementNode || n.Data != "a" {
+			return
+		}
+		href := resolveURL(base, attr(n, "href"))
+		u, err := url.Parse(href)
+		if err != nil || !strings.Contains(u.Path, "/discussion/") {
+			return
+		}
+		if m := pageRe.FindStringSubmatch(strings.TrimSuffix(u.Path, "/")); m != nil {
+			if page, err := strconv.Atoi(m[1]); err == nil && page > maxPage {
+				maxPage = page
+			}
+		}
+	})
+	return maxPage
 }

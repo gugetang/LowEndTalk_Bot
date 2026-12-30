@@ -20,6 +20,8 @@ type PushedRecord struct {
 	PushedAt    string `json:"pushed_at"`
 	ContentHash string `json:"content_hash,omitempty"` // 正文+价格相关文本哈希（编辑重推判断）
 	EditedAt    string `json:"edited_at,omitempty"`    // 推送时首帖编辑时间 RFC3339
+	LastComment string `json:"last_comment,omitempty"` // 回帖补推基线：已见最大回复 ID
+	Author      string `json:"author,omitempty"`       // 首帖作者（回帖补推只认楼主）
 }
 
 type SeenRecord struct {
@@ -57,14 +59,15 @@ type HealthResult struct {
 }
 
 type stateData struct {
-	Pushed    map[string]PushedRecord  `json:"pushed"`
-	Seen      map[string]SeenRecord    `json:"seen"`
-	Failures  map[string]int           `json:"failures"`
-	NextRetry map[string]string        `json:"next_retry,omitempty"` // postID -> 下次可重试时间 RFC3339
-	History   []HistoryRecord          `json:"history"`
-	Engine    EngineStatus             `json:"engine"`
-	Health    map[string]*HealthResult `json:"health"`
-	RRCounter int                      `json:"rr_counter"`
+	Pushed      map[string]PushedRecord  `json:"pushed"`
+	Seen        map[string]SeenRecord    `json:"seen"`
+	Failures    map[string]int           `json:"failures"`
+	NextRetry   map[string]string        `json:"next_retry,omitempty"` // postID -> 下次可重试时间 RFC3339
+	History     []HistoryRecord          `json:"history"`
+	Engine      EngineStatus             `json:"engine"`
+	Health      map[string]*HealthResult `json:"health"`
+	RRCounter   int                      `json:"rr_counter"`
+	ReplyPushed map[string]string        `json:"reply_pushed,omitempty"` // 回复内容哈希 -> 补推时间
 }
 
 // State 是线程安全的状态存储。
@@ -78,11 +81,12 @@ type State struct {
 func LoadState() *State {
 	s := &State{path: statePath()}
 	s.data = stateData{
-		Pushed:    map[string]PushedRecord{},
-		Seen:      map[string]SeenRecord{},
-		Failures:  map[string]int{},
-		NextRetry: map[string]string{},
-		Health:    map[string]*HealthResult{},
+		Pushed:      map[string]PushedRecord{},
+		Seen:        map[string]SeenRecord{},
+		Failures:    map[string]int{},
+		NextRetry:   map[string]string{},
+		Health:      map[string]*HealthResult{},
+		ReplyPushed: map[string]string{},
 	}
 	s.Reload()
 	return s
@@ -114,6 +118,9 @@ func (s *State) Reload() {
 	}
 	if d.Health != nil {
 		s.data.Health = d.Health
+	}
+	if d.ReplyPushed != nil {
+		s.data.ReplyPushed = d.ReplyPushed
 	}
 	s.data.History = d.History
 	s.data.Engine = d.Engine
@@ -330,4 +337,48 @@ func (s *State) NextRR() int {
 	s.data.RRCounter++
 	s.saveLocked()
 	return n
+}
+
+// IsReplyPushed 判断回复（内容哈希）是否已补推。
+func (s *State) IsReplyPushed(hash string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.data.ReplyPushed[hash]
+	return ok
+}
+
+// MarkReplyPushed 记录回复已补推并写历史。
+func (s *State) MarkReplyPushed(hash, postID, title, url, summary string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.data.ReplyPushed == nil {
+		s.data.ReplyPushed = map[string]string{}
+	}
+	at := nowISO()
+	s.data.ReplyPushed[hash] = at
+	s.data.History = append([]HistoryRecord{
+		{PostID: postID, Title: title, URL: url, At: at, Summary: summary},
+	}, s.data.History...)
+	if len(s.data.History) > historyLimit {
+		s.data.History = s.data.History[:historyLimit]
+	}
+	s.saveLocked()
+}
+
+// UpdateReplyBaseline 更新已推送帖的回帖基线与作者（不写历史）。
+func (s *State) UpdateReplyBaseline(postID, lastComment, author string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.data.Pushed[postID]
+	if !ok {
+		return
+	}
+	if lastComment != "" {
+		record.LastComment = lastComment
+	}
+	if author != "" {
+		record.Author = author
+	}
+	s.data.Pushed[postID] = record
+	s.saveLocked()
 }

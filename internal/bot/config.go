@@ -60,6 +60,8 @@ type Config struct {
 	MaxPostFailures     int    `json:"MAX_POST_FAILURES" env:"MAX_POST_FAILURES" label:"单帖失败跳过阈值" group:"扫描"`
 	RepushOnEdit        bool   `json:"REPUSH_ON_EDIT" env:"REPUSH_ON_EDIT" label:"已推送帖编辑后重推" group:"扫描"`
 	SkipNonOffer        bool   `json:"SKIP_NON_OFFER" env:"SKIP_NON_OFFER" label:"跳过非优惠帖（求助/讨论）" group:"扫描"`
+	ReplyWatch          bool   `json:"REPLY_WATCH" env:"REPLY_WATCH" label:"回帖补推（活动帖新回复含配置/价格/优惠码时补推）" group:"扫描"`
+	ReplyWatchDays      int    `json:"REPLY_WATCH_DAYS" env:"REPLY_WATCH_DAYS" label:"回帖补推窗口天数（0=跟随最近 N 天）" group:"扫描"`
 
 	// 出口策略
 	ExitStrategy       string `json:"EXIT_STRATEGY" env:"EXIT_STRATEGY" label:"出口策略 direct_first/round_robin/pinned" group:"出口策略"`
@@ -98,6 +100,7 @@ func defaultConfig() *Config {
 		FetchDelayMaxMS:     2000,
 		DetailConcurrency:   3,
 		SkipNonOffer:        true,
+		ReplyWatch:          true,
 		ScanIntervalMin:     90,
 		ScanIntervalMax:     180,
 		BlockedSleepSeconds: 1800,
@@ -420,4 +423,12 @@ func (c *Config) FetchDelayRange() (int, int) {
 		hi = lo
 	}
 	return lo, hi
+}
+
+// ReplyWindowDays 返回回帖补推窗口天数：配置 >0 用配置，否则跟随 lookback。
+func (c *Config) ReplyWindowDays() int {
+	if c.ReplyWatchDays > 0 {
+		return c.ReplyWatchDays
+	}
+	return c.PostLookbackDays
 }
