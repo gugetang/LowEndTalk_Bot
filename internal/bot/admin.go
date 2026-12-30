@@ -55,6 +55,7 @@ func NewAdminHandler() http.Handler {
 	mux.HandleFunc("POST /settings/ai", requireAuth(handleSettingsSave))
 	mux.HandleFunc("GET /settings/telegram", requireAuth(settingsPage("telegram", []string{"Telegram 推送"})))
 	mux.HandleFunc("POST /settings/telegram", requireAuth(handleSettingsSave))
+	mux.HandleFunc("POST /settings/telegram/test", requireAuth(handleTelegramTest))
 	mux.HandleFunc("GET /settings/scan", requireAuth(settingsPage("scan", []string{"扫描"})))
 	mux.HandleFunc("POST /settings/scan", requireAuth(handleSettingsSave))
 	mux.HandleFunc("GET /logs", requireAuth(handleLogsPage))
@@ -348,7 +349,12 @@ func settingsPage(active string, groups []string) http.HandlerFunc {
 			}
 			b.WriteString(`</div>`)
 			if i == len(groups)-1 {
-				b.WriteString(`<div class="actions actions-right"><button class="primary" type="submit">保存设置</button></div>`)
+				// 保存按钮在卡片右下角（所有设置页统一）；Telegram 页另加测试按钮。
+				b.WriteString(`<div class="actions actions-right">`)
+				if active == "telegram" {
+					b.WriteString(`<button type="submit" formaction="/settings/telegram/test">测试</button>`)
+				}
+				b.WriteString(`<button class="primary" type="submit">保存设置</button></div>`)
 			}
 			b.WriteString(`</div>`)
 		}
@@ -615,6 +621,30 @@ func handleSettingsSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectMsg(w, r, back, "设置已保存")
+}
+
+// sendTelegramForTest 可替换的发送函数（测试注入 mock，避免真发）。
+var sendTelegramForTest = SendTelegram
+
+// handleTelegramTest 用表单当前 Token/Chat ID（留空用已保存值）发一条测试消息，
+// 走出口开关逻辑（SendTelegram 固定 follow，代理关则直连），结果回页面提示。
+func handleTelegramTest(w http.ResponseWriter, r *http.Request) {
+	cfg := LoadConfig()
+	_ = r.ParseForm()
+	if v := strings.TrimSpace(r.FormValue("TG_BOT_TOKEN")); v != "" {
+		cfg.TGBotToken = v
+	}
+	if v := strings.TrimSpace(r.FormValue("TG_CHAT_ID")); v != "" {
+		cfg.TGChatID = v
+	}
+	cfg.TGDisableWebPreview = r.FormValue("TG_DISABLE_WEB_PREVIEW") != ""
+	em := &ExitManager{Cfg: cfg, State: LoadState()}
+	text := "✅ LowEndTalk_Bot 测试消息\nTelegram 推送配置正常。"
+	if err := sendTelegramForTest(r.Context(), cfg, em, text); err != nil {
+		redirectMsg(w, r, "/settings/telegram", "测试失败: "+err.Error())
+		return
+	}
+	redirectMsg(w, r, "/settings/telegram", "测试消息已发送，请查看 Telegram")
 }
 
 // --- 出口管理 ---

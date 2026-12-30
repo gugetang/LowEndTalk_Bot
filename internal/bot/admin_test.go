@@ -1,6 +1,8 @@
 package bot
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -252,5 +254,85 @@ func TestThemeToggle(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("登录页应包含主题切换 %q", want)
 		}
+	}
+}
+
+func TestTelegramSettingsTestButton(t *testing.T) {
+	t.Setenv("DATA_DIR", t.TempDir())
+	t.Setenv("ADMIN_USERNAME", "admin")
+	t.Setenv("ADMIN_PASSWORD", "secret-pass")
+	t.Setenv("TG_BOT_TOKEN", "saved-token")
+	t.Setenv("TG_CHAT_ID", "111")
+	handler := NewAdminHandler()
+
+	// 未登录调测试接口应跳转登录
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest("POST", "/settings/telegram/test", nil))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+		t.Fatalf("未登录测试应跳转 /login，得到 %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+
+	form := url.Values{"username": {"admin"}, "password": {"secret-pass"}}
+	rec = httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/login", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	handler.ServeHTTP(rec, req)
+	cookie := rec.Result().Cookies()[0]
+	authed := func(method, path string, body url.Values) *httptest.ResponseRecorder {
+		reader := strings.NewReader("")
+		if body != nil {
+			reader = strings.NewReader(body.Encode())
+		}
+		req := httptest.NewRequest(method, path, reader)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Telegram/AI/扫描页：保存按钮在卡片内右下角，无单独说明卡片；Telegram 有测试按钮
+	for _, path := range []string{"/settings/telegram", "/settings/ai", "/settings/scan"} {
+		body := authed("GET", path, nil).Body.String()
+		if !strings.Contains(body, `<div class="actions actions-right">`) ||
+			!strings.Contains(body, `>保存设置</button></div></div>`) {
+			t.Fatalf("%s 保存按钮应在卡片右下角", path)
+		}
+		if strings.Contains(body, "保存到 data/config.json") {
+			t.Fatalf("%s 不应有单独保存说明卡片", path)
+		}
+	}
+	tgBody := authed("GET", "/settings/telegram", nil).Body.String()
+	if !strings.Contains(tgBody, `formaction="/settings/telegram/test">测试</button>`) {
+		t.Fatal("Telegram 页应有测试按钮")
+	}
+
+	// 测试发送 mock：表单新值优先，Token 留空用已保存值
+	var gotCfg *Config
+	old := sendTelegramForTest
+	defer func() { sendTelegramForTest = old }()
+	sendTelegramForTest = func(_ context.Context, cfg *Config, _ *ExitManager, _ string) error {
+		gotCfg = cfg
+		return nil
+	}
+	rec = authed("POST", "/settings/telegram/test", url.Values{
+		"TG_BOT_TOKEN": {""}, "TG_CHAT_ID": {"222"}, "TG_DISABLE_WEB_PREVIEW": {"on"},
+	})
+	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "/settings/telegram?msg=") ||
+		!strings.Contains(loc, url.QueryEscape("测试消息已发送")) {
+		t.Fatalf("测试成功应回页面提示，Location=%s", loc)
+	}
+	if gotCfg == nil || gotCfg.TGBotToken != "saved-token" || gotCfg.TGChatID != "222" || !gotCfg.TGDisableWebPreview {
+		t.Fatalf("测试应使用表单当前值/已保存 Token，cfg=%+v", gotCfg)
+	}
+
+	// 失败原因回页面
+	sendTelegramForTest = func(_ context.Context, _ *Config, _ *ExitManager, _ string) error {
+		return errors.New("chat not found")
+	}
+	rec = authed("POST", "/settings/telegram/test", url.Values{})
+	if loc := rec.Header().Get("Location"); !strings.Contains(loc, url.QueryEscape("测试失败")) ||
+		!strings.Contains(loc, "chat+not+found") {
+		t.Fatalf("测试失败应显示原因，Location=%s", loc)
 	}
 }

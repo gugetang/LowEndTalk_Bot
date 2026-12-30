@@ -130,7 +130,9 @@ func SendTelegram(ctx context.Context, cfg *Config, em *ExitManager, text string
 		return req, nil
 	})
 	if err != nil {
-		return fmt.Errorf("Telegram 请求失败: %v", err)
+		// 错误里可能带含 Token 的请求 URL，脱敏后再返回/展示。
+		return fmt.Errorf("Telegram 请求失败: %s",
+			strings.ReplaceAll(err.Error(), cfg.TGBotToken, "***"))
 	}
 	var resp struct {
 		OK          bool   `json:"ok"`
