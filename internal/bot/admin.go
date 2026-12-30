@@ -404,6 +404,9 @@ func fieldHTMLWithBase(f FieldMeta, baseURL string) string {
 		return `<label>` + label + `<input name="` + esc(f.Key) +
 			`" type="number" value="` + esc(f.Value) + `"></label>`
 	default:
+		if f.Key == "EXTRACT_MODE" {
+			return extractModeHTML(f)
+		}
 		// datalist 在手机 Chrome 上不显示下拉箭头，这三个字段用真 select + 自定义输入框。
 		switch f.Key {
 		case "AI_BASE_URL":
@@ -422,6 +425,39 @@ func fieldHTMLWithBase(f FieldMeta, baseURL string) string {
 		return `<label>` + label + `<input name="` + esc(f.Key) +
 			`" value="` + esc(f.Value) + `"></label>`
 	}
+}
+
+// extractModeHTML 渲染提取方式下拉：ai / translate / none。
+// 选 translate/none 时隐藏 AI 接口字段区（name 以 AI_ 开头的字段），选 ai 显示。
+func extractModeHTML(f FieldMeta) string {
+	label := esc(f.Label) + ` <code>` + esc(f.Key) + `</code>`
+	mode := f.Value
+	if mode != "translate" && mode != "none" {
+		mode = "ai"
+	}
+	var b strings.Builder
+	b.WriteString(`<label>` + label)
+	b.WriteString(`<select name="EXTRACT_MODE" id="sel-EXTRACT_MODE" onchange="extractModeSync()">`)
+	for _, opt := range []struct{ value, text string }{
+		{"ai", "AI 提取（OpenAI 兼容接口）"},
+		{"translate", "谷歌翻译（免 Key，纯文本提取后译中文）"},
+		{"none", "纯文本（不翻译）"},
+	} {
+		sel := ""
+		if opt.value == mode {
+			sel = " selected"
+		}
+		b.WriteString(`<option value="` + opt.value + `"` + sel + `>` + esc(opt.text) + `</option>`)
+	}
+	b.WriteString(`</select></label>`)
+	b.WriteString(`<p class="muted" id="extract-mode-hint" style="grid-column:1/-1;margin:0"></p>`)
+	b.WriteString(`<script>
+function extractModeSync(){var s=document.getElementById('sel-EXTRACT_MODE');if(!s)return;var show=s.value==='ai';
+document.querySelectorAll('input[name^="AI_"],select[id^="sel-AI_"]').forEach(function(el){var l=el.closest('label');if(l)l.style.display=show?'':'none'});
+var h=document.getElementById('extract-mode-hint');if(h)h.textContent=s.value==='translate'?'谷歌翻译模式：纯文本提取商家/价格/链接，标题和摘要译成中文推送，无需 AI Key。':(s.value==='none'?'纯文本模式：不接 AI、不翻译，直接推送纯文本提取结果。':'')}
+document.addEventListener('DOMContentLoaded',extractModeSync);
+</script>`)
+	return b.String()
 }
 
 // presetSelectHTML 渲染预设下拉框：预设 + 「自定义…」。
@@ -580,7 +616,16 @@ func handleSettingsSave(w http.ResponseWriter, r *http.Request) {
 			}
 		default:
 			if present {
-				updates[f.Key] = strings.TrimSpace(raw[0])
+				value := strings.TrimSpace(raw[0])
+				if f.Key == "EXTRACT_MODE" {
+					// config.json 里存 extract_mode，非法值按 ai
+					if value != "translate" && value != "none" {
+						value = "ai"
+					}
+					updates["extract_mode"] = value
+				} else {
+					updates[f.Key] = value
+				}
 			}
 		}
 	}

@@ -23,6 +23,9 @@ type Exit struct {
 
 // Config 是全部生效配置。env 标签为环境变量名，label/group 供后台表单使用。
 type Config struct {
+	// 提取方式：ai（AI 接口）/ translate（谷歌翻译）/ none（纯文本）
+	ExtractMode string `json:"extract_mode" env:"EXTRACT_MODE" label:"提取方式" group:"AI 提取"`
+
 	// AI（OpenAI 兼容接口）
 	AIBaseURL        string `json:"AI_BASE_URL" env:"AI_BASE_URL" label:"接口地址 (Base URL)" group:"AI 提取"`
 	AIAPIKey         string `json:"AI_API_KEY" env:"AI_API_KEY" label:"API Key" group:"AI 提取" secret:"true"`
@@ -79,6 +82,7 @@ type Config struct {
 
 func defaultConfig() *Config {
 	return &Config{
+		ExtractMode:         "ai",
 		AIBaseURL:           "https://api.openai.com/v1",
 		AITimeout:           60,
 		AIMaxRetries:        2,
@@ -251,6 +255,15 @@ func LoadConfig() *Config {
 	// config.json 覆盖：只覆盖文件中出现的键
 	if data, err := os.ReadFile(configPath()); err == nil {
 		_ = json.Unmarshal(data, cfg)
+		// 兼容 extract_mode 写成 EXTRACT_MODE 的 config.json
+		var raw map[string]json.RawMessage
+		if json.Unmarshal(data, &raw) == nil {
+			if _, ok := raw["extract_mode"]; !ok {
+				if v, ok := raw["EXTRACT_MODE"]; ok {
+					_ = json.Unmarshal(v, &cfg.ExtractMode)
+				}
+			}
+		}
 	}
 	if cfg.Exits == nil {
 		cfg.Exits = []Exit{}
@@ -346,6 +359,18 @@ func (c *Config) Categories() []string {
 		out = []string{defaultOffersURL}
 	}
 	return out
+}
+
+// ExtractModeNormalized 返回规范化的提取方式：ai / translate / none（非法值按 ai）。
+func (c *Config) ExtractModeNormalized() string {
+	switch strings.ToLower(strings.TrimSpace(c.ExtractMode)) {
+	case "translate":
+		return "translate"
+	case "none":
+		return "none"
+	default:
+		return "ai"
+	}
 }
 
 // FeedModeNormalized 返回规范化的数据源模式：auto / feed / html（非法值按 auto）。

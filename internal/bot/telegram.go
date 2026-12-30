@@ -74,8 +74,12 @@ func FormatMessage(post Post, info *OfferInfo) string {
 }
 
 func buildMessage(post Post, info *OfferInfo, summary string) string {
+	title := post.Title
+	if strings.TrimSpace(info.Title) != "" {
+		title = info.Title // translate 模式的中文标题
+	}
 	var b strings.Builder
-	b.WriteString("<b>" + escapeText(post.Title) + "</b>\n")
+	b.WriteString("<b>" + escapeText(title) + "</b>\n")
 	fields := []struct{ label, value string }{
 		{"商家", info.Merchant},
 		{"套餐", info.Plan},

@@ -25,7 +25,8 @@ type OfferInfo struct {
 	OrderURL string `json:"order_url"`
 	Risk     string `json:"risk"`
 	Summary  string `json:"summary"`
-	Source   string `json:"-"` // ai / fallback
+	Title    string `json:"-"` // 翻译后的标题（translate 模式），空则用原标题
+	Source   string `json:"-"` // ai / translate / fallback
 }
 
 const aiSystemPrompt = `你是一个 VPS 优惠线报编辑。根据用户给出的 LowEndTalk Offers 帖子标题、正文和链接，提取关键信息并输出中文线报。
@@ -42,9 +43,16 @@ const aiSystemPrompt = `你是一个 VPS 优惠线报编辑。根据用户给出
 }
 所有字段用中文（专有名词可保留英文）。信息缺失的字段填空字符串，不要编造。`
 
-// ExtractOffer 调用 AI 提取线报；未配置、全部模型失败或校验不合格时
-// 降级为纯文本摘要（Source="fallback" 标记）。
+// ExtractOffer 按提取方式提取线报：
+// ai 调用 AI 接口（未配置、全部模型失败或校验不合格时降级纯文本）；
+// translate 纯文本提取 + 谷歌翻译标题/摘要；none 纯文本不翻译。
 func ExtractOffer(ctx context.Context, cfg *Config, em *ExitManager, post Post, detail *Detail) *OfferInfo {
+	switch cfg.ExtractModeNormalized() {
+	case "none":
+		return fallbackInfo(post, detail)
+	case "translate":
+		return translateInfo(ctx, em, post, detail)
+	}
 	content := truncateRunes(detail.Text, cfg.AIContentLimit)
 	models := cfg.AIModels()
 	if cfg.AIAPIKey == "" || len(models) == 0 {
@@ -214,11 +222,24 @@ func ParseAIJSON(text string) (*OfferInfo, bool) {
 	return &info, true
 }
 
-// fallbackInfo 无 AI 时的纯文本摘要降级。
+var priceExtractRe = regexp.MustCompile(`(?i)[$€£¥]\s?\d+(?:\.\d+)?(?:\s*(?:/|per\s+)\s*(?:yr|year|mo|month|annum))?`)
+
+// fallbackInfo 无 AI 时的纯文本提取：商家取发帖账号，价格取标题/正文首个价格，
+// 摘要为正文纯文本截断，订购链接取排序首选。
 func fallbackInfo(post Post, detail *Detail) *OfferInfo {
 	summary := truncateRunes(strings.Join(strings.Fields(detail.Text), " "), 400)
+	merchant := post.Author
+	if merchant == "" && detail != nil {
+		merchant = detail.Author
+	}
+	price := priceExtractRe.FindString(post.Title)
+	if price == "" {
+		price = priceExtractRe.FindString(detail.Text)
+	}
 	return &OfferInfo{
 		IsOffer:  !IsStrongNonOfferTitle(post.Title),
+		Merchant: merchant,
+		Price:    strings.TrimSpace(price),
 		Summary:  summary,
 		OrderURL: guessOrderURL(detail),
 		Source:   "fallback",
