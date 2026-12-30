@@ -1,6 +1,6 @@
 package bot
 
-// 谷歌翻译提取：纯文本提取后把标题与正文摘要译成中文再推送，
+// 谷歌翻译提取：纯文本提取后把标题译成中文再推送，
 // 不需要 AI 接口与 Key。走扫描出口策略，失败降级原文不阻塞推送。
 // 作者：Alilang
 
@@ -27,29 +27,17 @@ var (
 	translateLast time.Time
 )
 
-// translateInfo 纯文本提取后翻译标题与摘要；任一翻译失败保留原文，
-// 全部失败时等同纯文本降级（Source="fallback"）。
+// translateInfo 纯文本提取后翻译标题；翻译失败保留原文，
+// 等同纯文本降级（Source="fallback"）。推送不带正文摘要，不译正文。
 func translateInfo(ctx context.Context, em *ExitManager, post Post, detail *Detail) *OfferInfo {
 	info := fallbackInfo(post, detail)
-	translated := false
 	if title := strings.TrimSpace(post.Title); title != "" {
 		if zh, err := googleTranslate(ctx, em, title); err == nil && strings.TrimSpace(zh) != "" {
 			info.Title = strings.TrimSpace(zh)
-			translated = true
+			info.Source = "translate"
 		} else if err != nil {
 			log.Printf("谷歌翻译标题失败，保留原文: %v", err)
 		}
-	}
-	if summary := strings.TrimSpace(info.Summary); summary != "" {
-		if zh, err := googleTranslate(ctx, em, summary); err == nil && strings.TrimSpace(zh) != "" {
-			info.Summary = strings.TrimSpace(zh)
-			translated = true
-		} else if err != nil {
-			log.Printf("谷歌翻译摘要失败，保留原文: %v", err)
-		}
-	}
-	if translated {
-		info.Source = "translate"
 	}
 	return info
 }

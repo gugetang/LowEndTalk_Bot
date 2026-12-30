@@ -83,7 +83,7 @@ func TestFallbackInfoStructuredMessage(t *testing.T) {
 	}
 	info := fallbackInfo(post, detail)
 	msg := FormatMessage(post, info)
-	for _, want := range []string{"🔥 <b>", "CPU：2 vCore", "内存：2 GB", "存储：40 GB NVMe", "地点：法兰克福", "价格：$12/year", "优惠码：<code>LET2026</code>", ">订购</a>", ">讨论原文</a>"} {
+	for _, want := range []string{"🔥 <b>", "CPU：2 vCore", "内存：2 GB", "存储：40 GB NVMe", "地点：法兰克福", "价格：$12/year", "优惠码：<code>LET2026</code>", ">购买链接</a>", ">帖子链接</a>"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("推送格式应含 %s，得到:\n%s", want, msg)
 		}

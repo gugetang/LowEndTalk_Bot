@@ -52,12 +52,12 @@ func TestFormatMessageEscapeAndHiddenLinks(t *testing.T) {
 	if !strings.Contains(msg, "LET&lt;2026&gt;") {
 		t.Errorf("优惠码未转义: %s", msg)
 	}
-	// 隐藏链接：订购与讨论原文，href 中 & 转义为 &amp;
-	if !strings.Contains(msg, `<a href="https://examplehost.test/cart.php?a=add&amp;pid=12">订购</a>`) {
-		t.Errorf("订购隐藏链接错误: %s", msg)
+	// 隐藏链接：购买链接与帖子链接，href 中 & 转义为 &amp;
+	if !strings.Contains(msg, `<a href="https://examplehost.test/cart.php?a=add&amp;pid=12">购买链接</a>`) {
+		t.Errorf("购买隐藏链接错误: %s", msg)
 	}
-	if !strings.Contains(msg, `<a href="https://lowendtalk.com/discussion/900001/x">讨论原文</a>`) {
-		t.Errorf("讨论原文隐藏链接错误: %s", msg)
+	if !strings.Contains(msg, `<a href="https://lowendtalk.com/discussion/900001/x">帖子链接</a>`) {
+		t.Errorf("帖子隐藏链接错误: %s", msg)
 	}
 	// 正文防自动跳转
 	if strings.Contains(msg, "example.com") && !strings.Contains(msg, "example"+zwsp+".com") {
@@ -66,8 +66,12 @@ func TestFormatMessageEscapeAndHiddenLinks(t *testing.T) {
 	if !strings.Contains(msg, "/"+zwsp+"64") {
 		t.Errorf("/64 未防跳转: %s", msg)
 	}
+	// 精简：摘要/风险不推送
+	if strings.Contains(msg, "法兰克福机房") || strings.Contains(msg, "风险提示") || strings.Contains(msg, "附加") {
+		t.Errorf("推送不应带摘要/风险/附加: %s", msg)
+	}
 	// 字段齐全
-	for _, want := range []string{"🔥 <b>", "套餐：", "价格：$12/年", "优惠码：<code>", "风险提示"} {
+	for _, want := range []string{"🔥 <b>", "商家：ExampleHost", "套餐配置：", "价格：$12/年", "优惠码：<code>"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("消息缺少 %q: %s", want, msg)
 		}
@@ -77,10 +81,13 @@ func TestFormatMessageEscapeAndHiddenLinks(t *testing.T) {
 func TestFormatMessageNoOrderURL(t *testing.T) {
 	post := Post{Title: "T", URL: "https://lowendtalk.com/discussion/1/x"}
 	msg := FormatMessage(post, &OfferInfo{Summary: "摘要", OrderURL: "javascript:alert(1)"})
-	if strings.Contains(msg, "订购") || strings.Contains(msg, "javascript:") {
-		t.Errorf("非法订购链接不应出现: %s", msg)
+	if strings.Contains(msg, "购买链接") || strings.Contains(msg, "javascript:") {
+		t.Errorf("非法购买链接不应出现: %s", msg)
 	}
-	if !strings.Contains(msg, "讨论原文") {
-		t.Errorf("应保留讨论原文链接: %s", msg)
+	if !strings.Contains(msg, "帖子链接") {
+		t.Errorf("应保留帖子链接: %s", msg)
+	}
+	if strings.Contains(msg, "摘要") {
+		t.Errorf("推送不应带正文摘要: %s", msg)
 	}
 }

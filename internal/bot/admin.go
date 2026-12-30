@@ -455,7 +455,7 @@ func extractModeHTML(f FieldMeta) string {
 	b.WriteString(`<script>
 function extractModeSync(){var s=document.getElementById('sel-EXTRACT_MODE');if(!s)return;var show=s.value==='auto'||s.value==='ai';
 document.querySelectorAll('input[name^="AI_"],select[id^="sel-AI_"]').forEach(function(el){var l=el.closest('label');if(l)l.style.display=show?'':'none'});
-var h=document.getElementById('extract-mode-hint');if(h)h.textContent=s.value==='auto'?'自动模式：配了 AI Key 优先 AI 提取，没有或失败自动谷歌翻译，翻译也失败原文推送。':(s.value==='translate'?'仅谷歌翻译：纯文本提取商家/价格/链接，标题和摘要译成中文推送，无需 AI Key。':(s.value==='none'?'仅原文：不接 AI、不翻译，直接推送纯文本提取结果。':''))}
+var h=document.getElementById('extract-mode-hint');if(h)h.textContent=s.value==='auto'?'自动模式：配了 AI Key 优先 AI 提取，没有或失败自动谷歌翻译，翻译也失败原文推送。':(s.value==='translate'?'仅谷歌翻译：纯文本提取商家/价格/链接，标题译成中文推送，无需 AI Key。':(s.value==='none'?'仅原文：不接 AI、不翻译，直接推送纯文本提取结果。':''))}
 document.addEventListener('DOMContentLoaded',extractModeSync);
 </script>`)
 	return b.String()

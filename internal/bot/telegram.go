@@ -54,33 +54,20 @@ func validHTTPURL(raw string) bool {
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
-// FormatMessage 把帖子与 AI 提取结果格式化为 Telegram HTML 消息。
-// 「订购」「讨论原文」为隐藏链接（链接文字不暴露 URL）。
+// FormatMessage 把帖子与提取结果格式化为 Telegram HTML 消息。
+// 只推标题、商家、套餐配置、价格、优惠码、购买/帖子链接，
+// 不带正文摘要与附加说明。「购买链接」「帖子链接」为隐藏链接。
 func FormatMessage(post Post, info *OfferInfo) string {
-	summary := info.Summary
-	for {
-		msg := buildMessage(post, info, summary)
-		if len([]rune(msg)) <= 4096 || summary == "" {
-			return msg
-		}
-		// 超长时逐步截断摘要
-		runes := []rune(summary)
-		cut := len(runes) - 200
-		if cut < 0 {
-			cut = 0
-		}
-		summary = string(runes[:cut])
-	}
-}
-
-func buildMessage(post Post, info *OfferInfo, summary string) string {
 	title := post.Title
 	if strings.TrimSpace(info.Title) != "" {
 		title = info.Title // translate 模式的中文标题
 	}
 	var b strings.Builder
-	b.WriteString("🔥 <b>" + escapeText(title) + "</b>\n")
-	// 卡片分行：一行一个字段，提取到才显示
+	b.WriteString("🔥 <b>" + escapeText(title) + "</b>")
+	if strings.TrimSpace(info.Merchant) != "" {
+		b.WriteString("\n商家：" + escapeText(info.Merchant))
+	}
+	// 套餐配置：一行一个字段，提取到才显示
 	fields := []struct{ label, value string }{
 		{"CPU", info.CPU},
 		{"内存", info.RAM},
@@ -89,7 +76,6 @@ func buildMessage(post Post, info *OfferInfo, summary string) string {
 		{"虚拟化", info.Virt},
 		{"IPv4", info.IPv4},
 		{"地点", info.Location},
-		{"附加", info.Extras},
 	}
 	shown := false
 	for _, f := range fields {
@@ -99,7 +85,7 @@ func buildMessage(post Post, info *OfferInfo, summary string) string {
 		}
 	}
 	if !shown && strings.TrimSpace(info.Plan) != "" {
-		b.WriteString("\n套餐：" + escapeText(info.Plan))
+		b.WriteString("\n套餐配置：" + escapeText(info.Plan))
 	}
 	if strings.TrimSpace(info.Price) != "" {
 		b.WriteString("\n价格：" + escapeText(info.Price))
@@ -109,22 +95,15 @@ func buildMessage(post Post, info *OfferInfo, summary string) string {
 	}
 	var links []string
 	if validHTTPURL(info.OrderURL) {
-		links = append(links, fmt.Sprintf(`🛒 <a href="%s">订购</a>`,
+		links = append(links, fmt.Sprintf(`🛒 <a href="%s">购买链接</a>`,
 			html.EscapeString(strings.TrimSpace(info.OrderURL))))
 	}
 	if validHTTPURL(post.URL) {
-		links = append(links, fmt.Sprintf(`📄 <a href="%s">讨论原文</a>`,
+		links = append(links, fmt.Sprintf(`📄 <a href="%s">帖子链接</a>`,
 			html.EscapeString(post.URL)))
 	}
 	if len(links) > 0 {
 		b.WriteString("\n" + strings.Join(links, " · "))
-	}
-	// 正文摘要放最后并限长，避免刷屏
-	if s := strings.TrimSpace(summary); s != "" {
-		b.WriteString("\n\n" + escapeText(truncateRunes(s, 300)))
-	}
-	if strings.TrimSpace(info.Risk) != "" {
-		b.WriteString("\n⚠️ 风险提示：" + escapeText(info.Risk))
 	}
 	return b.String()
 }

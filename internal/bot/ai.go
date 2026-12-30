@@ -49,15 +49,12 @@ const aiSystemPrompt = `你是一个 VPS 优惠线报编辑。根据用户给出
   "virt": "虚拟化（KVM/OpenVZ 等），没有则空",
   "ipv4": "IPv4（如 1个 / 1个+IPv6），没有则空",
   "location": "地点（中文，如 法国 / 加拿大），没有则空",
-  "extras": "附加（DDoS防护、快照、退款、付款方式等，逗号分隔），没有则空",
   "plan": "套餐配置一句话（兜底）",
   "price": "价格与周期（如 $12/年），含原价与折后价",
   "coupon": "优惠码，没有则为空字符串",
-  "order_url": "购买/订购链接，从正文链接中选最像订购页的一个，没有则为空字符串",
-  "risk": "风险提示（商家信誉、续费涨价、退款政策、库存限制等，没有明显风险则简短说明）",
-  "summary": "一两句话中文摘要，突出亮点"
+  "order_url": "购买链接，从正文链接中选最像订购页的一个，没有则为空字符串"
 }
-所有字段用中文（专有名词可保留英文）。信息缺失的字段填空字符串，不要编造。`
+只提取商家、套餐配置、价格、优惠码、购买链接，不要摘要和其它说明。所有字段用中文（专有名词可保留英文）。信息缺失的字段填空字符串，不要编造。`
 
 // ExtractOffer 按提取方式提取线报：
 // auto（默认）自动链：配了 AI Key 且提取成功用 AI，没有/失败谷歌翻译，
@@ -97,14 +94,12 @@ func extractAI(ctx context.Context, cfg *Config, em *ExitManager, post Post, det
 	if retries < 1 {
 		retries = 1
 	}
-	var lastRaw string
 	for _, model := range models {
 		for attempt := 0; attempt < retries; attempt++ {
 			text, err := callChat(ctx, cfg, em, cands, timeout, model, userPrompt)
 			if err != nil {
 				continue
 			}
-			lastRaw = text
 			info, ok := ParseAIJSON(text)
 			if !ok || !info.Validate() {
 				continue // 解析失败或校验不合格：重试/换模型
@@ -116,12 +111,7 @@ func extractAI(ctx context.Context, cfg *Config, em *ExitManager, post Post, det
 			return info, true
 		}
 	}
-	info := fallbackInfo(post, detail)
-	if t := strings.TrimSpace(lastRaw); t != "" && !strings.HasPrefix(t, "{") {
-		// AI 回了纯文本而非 JSON：保留原文作为摘要
-		info.Summary = truncateRunes(t, 800)
-	}
-	return info, false
+	return fallbackInfo(post, detail), false
 }
 
 // Validate 校验提取质量：非优惠判定（is_offer=false）本身即合格；
@@ -247,7 +237,7 @@ func ParseAIJSON(text string) (*OfferInfo, bool) {
 	if probe.IsOffer == nil {
 		info.IsOffer = true
 	}
-	if info.IsOffer && strings.TrimSpace(info.Merchant) == "" && strings.TrimSpace(info.Summary) == "" &&
+	if info.IsOffer && strings.TrimSpace(info.Merchant) == "" &&
 		strings.TrimSpace(info.Plan) == "" && strings.TrimSpace(info.Price) == "" {
 		return nil, false
 	}

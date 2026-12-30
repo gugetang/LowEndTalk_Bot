@@ -57,15 +57,12 @@ func TestExtractOfferTranslateMode(t *testing.T) {
 	if info.Title != "译:Cheap VPS in Frankfurt $12/year" {
 		t.Errorf("标题应译成中文: %s", info.Title)
 	}
-	if !strings.HasPrefix(info.Summary, "译:Great deal") {
-		t.Errorf("摘要应译成中文: %s", info.Summary)
-	}
 	if info.Merchant != "ExampleHost" || info.Price != "$12/year" ||
 		info.OrderURL != "https://host.test/cart.php?pid=1" {
 		t.Errorf("纯文本提取字段错误: %+v", info)
 	}
-	if len(*queries) != 2 {
-		t.Errorf("应翻译标题+摘要共 2 次，得到 %v", *queries)
+	if len(*queries) != 1 {
+		t.Errorf("应只翻译标题 1 次，得到 %v", *queries)
 	}
 	// 推送消息用译后标题
 	if msg := FormatMessage(post, info); !strings.Contains(msg, "<b>译:Cheap VPS") {
@@ -225,8 +222,8 @@ func TestExtractOfferAutoChain(t *testing.T) {
 	if info := ExtractOffer(context.Background(), cfg, em, post, detail); info.Source != "translate" {
 		t.Errorf("自动无 Key 应走谷歌翻译: %+v", info)
 	}
-	if len(*queries) != 2 {
-		t.Errorf("应翻译标题+摘要，得到 %v", *queries)
+	if len(*queries) != 1 {
+		t.Errorf("应只翻译标题，得到 %v", *queries)
 	}
 
 	// 自动 + AI 成功 -> 用 AI，不调翻译
