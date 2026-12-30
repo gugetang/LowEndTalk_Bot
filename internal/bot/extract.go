@@ -67,6 +67,10 @@ var knownLocations = []string{
 	"Silicon Valley", "Oregon", "Virginia", "Netherlands", "Germany",
 	"Korea", "Seoul", "Japan", "Osaka", "India", "Delhi", "Chennai",
 	"Canada", "Montreal", "Vancouver", "Australia", "Perth", "Melbourne",
+	"France", "United Kingdom", "UK", "Spain", "Italy", "Switzerland",
+	"Sweden", "Norway", "Denmark", "Finland", "Ireland", "Belgium",
+	"Austria", "Portugal", "Greece", "Hungary", "Croatia", "Estonia",
+	"Latvia", "Lithuania", "Iceland", "Slovakia", "Slovenia", "Serbia",
 	"Poland", "Czech", "Romania", "Bulgaria", "Turkey", "Uruguay",
 	"New Jersey", "Utah", "Texas", "California", "Florida", "Georgia",
 	"Kansas", "Missouri", "Illinois", "Ohio", "Michigan", "Minnesota",
@@ -239,25 +243,177 @@ func extractBandwidth(text string) string {
 	return strings.Join(parts, " · ")
 }
 
-func extractLocation(text string) string {
-	if m := locationLabelRe.FindStringSubmatch(text); m != nil {
-		loc := strings.TrimSpace(m[1])
-		// 避免把 "Location: Our" 之类误认，只接受已知城市或两词地名
-		for _, known := range knownLocations {
-			if strings.EqualFold(loc, known) || strings.HasPrefix(strings.ToLower(loc), strings.ToLower(known)) {
-				return known
+// countryCities 国家名对应的已知城市：城市已出现时不再重复显示国家。
+var countryCities = map[string][]string{
+	"Germany":        {"Frankfurt", "Berlin", "Munich", "Nuremberg", "Falkenstein"},
+	"Netherlands":    {"Amsterdam"},
+	"Canada":         {"Toronto", "Montreal", "Vancouver"},
+	"France":         {"Paris"},
+	"Japan":          {"Tokyo", "Osaka"},
+	"Korea":          {"Seoul"},
+	"Australia":      {"Sydney", "Perth", "Melbourne"},
+	"United Kingdom": {"London"},
+	"UK":             {"London"},
+	"Spain":          {"Madrid"},
+	"Italy":          {"Milan"},
+	"Switzerland":    {"Zurich"},
+	"Sweden":         {"Stockholm"},
+	"Norway":         {"Oslo"},
+	"Denmark":        {"Copenhagen"},
+	"Finland":        {"Helsinki"},
+	"Ireland":        {"Dublin"},
+	"Belgium":        {"Brussels"},
+	"Austria":        {"Vienna"},
+	"Poland":         {"Warsaw"},
+	"Romania":        {"Bucharest"},
+	"Bulgaria":       {"Sofia"},
+	"Turkey":         {"Istanbul", "Bursa"},
+	"India":          {"Mumbai", "Delhi", "Chennai"},
+}
+
+// locationsIn 按出现顺序提取文本中全部已知地点（去重，国家被其城市覆盖时省略）。
+func locationsIn(text string) []string {
+	type hit struct {
+		pos  int
+		name string
+	}
+	var hits []hit
+	seen := map[string]bool{}
+	for _, known := range knownLocations {
+		if seen[known] {
+			continue
+		}
+		re := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(known) + `\b`)
+		if loc := re.FindStringIndex(text); loc != nil {
+			seen[known] = true
+			hits = append(hits, hit{loc[0], known})
+		}
+	}
+	// 按出现位置排序
+	for i := 1; i < len(hits); i++ {
+		for j := i; j > 0 && hits[j].pos < hits[j-1].pos; j-- {
+			hits[j], hits[j-1] = hits[j-1], hits[j]
+		}
+	}
+	var out []string
+	for _, h := range hits {
+		covered := false
+		for _, city := range countryCities[h.name] {
+			if seen[city] {
+				covered = true
+				break
 			}
 		}
-		if strings.Contains(loc, " ") {
-			return loc
+		if !covered {
+			out = append(out, h.name)
 		}
 	}
-	for _, known := range knownLocations {
-		if regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(known) + `\b`).MatchString(text) {
-			return known
+	return out
+}
+
+var locationLabelStartRe = regexp.MustCompile(`(?i)(?:location|datacenter|data\s*center|dc)\s*[:\-]`)
+
+// extractLocation 提取全部地点并列显示（如 France / Canada）。
+// 优先取 Location: 标签后的片段（顺序以标签处为准），否则扫全文。
+func extractLocation(text string) string {
+	if idx := locationLabelStartRe.FindStringIndex(text); idx != nil {
+		seg := text[idx[1]:]
+		if end := strings.IndexAny(seg, "\n.|"); end >= 0 {
+			seg = seg[:end]
+		}
+		if locs := locationsIn(seg); len(locs) > 0 {
+			if len(locs) > 4 {
+				locs = locs[:4]
+			}
+			return strings.Join(locs, " / ")
+		}
+		// 标签后是未知地名：两词地名保留（如 "Location: Isle of Man" 取前两词不适用，跳过）
+		if m := locationLabelRe.FindStringSubmatch(text); m != nil {
+			loc := strings.TrimSpace(m[1])
+			if strings.Contains(loc, " ") {
+				return loc
+			}
 		}
 	}
-	return ""
+	locs := locationsIn(text)
+	if len(locs) > 3 {
+		locs = locs[:3]
+	}
+	return strings.Join(locs, " / ")
+}
+
+// genericTitleWords 标题首词若为营销通用词，不认作商家名。
+var genericTitleWords = map[string]bool{
+	"black": true, "cyber": true, "new": true, "cheap": true, "best": true,
+	"summer": true, "winter": true, "christmas": true, "flash": true,
+	"special": true, "limited": true, "exclusive": true, "vps": true,
+	"kvm": true, "dedicated": true, "cloud": true, "hosting": true,
+	"sale": true, "deal": true, "deals": true, "offer": true, "offers": true,
+	"mega": true, "super": true, "get": true, "up": true, "the": true,
+	"our": true, "introducing": true, "announcing": true, "holiday": true,
+	"spring": true, "autumn": true, "fall": true, "year": true,
+	"anniversary": true, "birthday": true, "grand": true, "opening": true,
+	"pre": true, "early": true, "final": true, "last": true, "only": true,
+	"free": true, "premium": true, "budget": true, "affordable": true,
+	"fast": true, "powerful": true, "reliable": true, "managed": true,
+	"unmanaged": true, "shared": true, "reseller": true, "web": true,
+	"server": true, "servers": true, "storage": true, "gpu": true,
+}
+
+// brandSuffixWords 商家名第二词常见后缀（Godlike Host 这类两词品牌）。
+var brandSuffixWords = map[string]bool{
+	"host": true, "hosting": true, "cloud": true, "servers": true,
+	"server": true, "networks": true, "network": true, "solutions": true,
+	"systems": true, "labs": true, "node": true, "byte": true,
+	"hosts": true, "data": true, "tech": true, "digital": true,
+}
+
+// extractMerchant 商家名优先取标题首段品牌名（如 PetroSky），
+// 标题首词为营销通用词时回退发帖账号名。
+func extractMerchant(title, author string) string {
+	t := strings.TrimSpace(title)
+	// 去掉 [Summer Sale] 之类前置标签
+	for strings.HasPrefix(t, "[") {
+		if end := strings.Index(t, "]"); end >= 0 {
+			t = strings.TrimSpace(t[end+1:])
+		} else {
+			break
+		}
+	}
+	// 取第一段（| / – / — / " - " / : 分隔）
+	seg := t
+	for _, sep := range []string{"|", "–", "—", " - ", ":"} {
+		if idx := strings.Index(seg, sep); idx >= 0 {
+			seg = seg[:idx]
+		}
+	}
+	words := strings.Fields(strings.TrimSpace(seg))
+	if len(words) == 0 {
+		return author
+	}
+	first := strings.Trim(words[0], ".,!()\"'")
+	if first == "" || genericTitleWords[strings.ToLower(first)] {
+		return author
+	}
+	// 品牌词须首字母大写且不含数字/价格符号
+	r := []rune(first)
+	if r[0] < 'A' || r[0] > 'Z' || strings.ContainsAny(first, "$€£0123456789") {
+		return author
+	}
+	// 两词品牌：首词为普通首字母大写（非 CamelCase/全大写）且第二词为品牌后缀
+	isCamelOrCaps := false
+	for _, c := range r[1:] {
+		if c >= 'A' && c <= 'Z' {
+			isCamelOrCaps = true
+		}
+	}
+	if !isCamelOrCaps && len(words) > 1 {
+		second := strings.Trim(words[1], ".,!()\"'")
+		if brandSuffixWords[strings.ToLower(second)] {
+			return first + " " + second
+		}
+	}
+	return first
 }
 
 // extractExtras 提取高频附加字段（79 帖样本统计：IPv4 81%、DDoS 44%、

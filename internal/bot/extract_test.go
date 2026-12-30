@@ -131,3 +131,59 @@ func TestExtractKeywordsRealSamples(t *testing.T) {
 		t.Error("闲聊回复不应判定含关键词")
 	}
 }
+
+// Lang 2026-12-30 真实推送回归：商家误抓账号名 Skylight、地点漏 France
+func TestFallbackInfoPetroSkySample(t *testing.T) {
+	post := Post{
+		Title:  "PetroSky New Year Promo | KVM VPS 25% OFF | Canada & France | from $5.24/mo",
+		Author: "Skylight",
+		URL:    "https://lowendtalk.com/discussion/1/petrosky",
+	}
+	detail := &Detail{Text: `Hello community! In the New Year promo, PetroSky offers 25% discount with coupon code XMAS, Mini Linux VPS monthly recurring price down to $5.24/mo, hosted in France or Canada.
+CPU: 1 vCPU AMD EPYC
+Memory: 2 GB ECC RAM
+Storage: 20 GB NVMe SSD (Ceph backed)
+Network: 2 Gbps port, unmetered bandwidth, fair use policy
+Virtualization: KVM, full root access
+IPv4: 1 dedicated IPv4 included
+Location: France / Canada
+PayPal and crypto accepted.`}
+	info := fallbackInfo(post, detail)
+	if info.Merchant != "PetroSky" {
+		t.Errorf("商家应为 PetroSky，得到 %s", info.Merchant)
+	}
+	for _, want := range []string{"France / Canada", "1 vCore", "2GB RAM", "20GB NVMe", "2 Gbps", "不限流量", "KVM", "IPv4"} {
+		if !strings.Contains(info.Plan, want) {
+			t.Errorf("套餐行应含 %s，得到 %s", want, info.Plan)
+		}
+	}
+	if !strings.HasPrefix(info.Price, "$5.24/mo") || !strings.Contains(info.Price, "25% OFF") {
+		t.Errorf("价格提取错误: %s", info.Price)
+	}
+	if info.Coupon != "XMAS" {
+		t.Errorf("优惠码应为 XMAS，得到 %s", info.Coupon)
+	}
+}
+
+func TestExtractMerchantVariants(t *testing.T) {
+	cases := []struct{ title, author, want string }{
+		{"Godlike Host - KVM VPS from $2/mo", "godlike", "Godlike Host"},
+		{"RackNerd Black Friday Deals", "dustinc", "RackNerd"},
+		{"Black Friday Mega Sale | VPS $7/yr", "SomeHost", "SomeHost"},
+		{"[Summer Sale] Cheap VPS 9.99€/yr", "oidisk", "oidisk"},
+		{"MAM-JAHN | Frankfurt DE | EPYC KVM", "mamjahn", "MAM-JAHN"},
+		{"", "OnlyAuthor", "OnlyAuthor"},
+	}
+	for _, c := range cases {
+		if got := extractMerchant(c.title, c.author); got != c.want {
+			t.Errorf("extractMerchant(%q,%q)=%q 期望 %q", c.title, c.author, got, c.want)
+		}
+	}
+	// 地点：城市覆盖国家、多地点并列
+	if got := extractLocation("Special offer in Frankfurt, Germany!"); got != "Frankfurt" {
+		t.Errorf("Frankfurt, Germany 应只显示 Frankfurt，得到 %s", got)
+	}
+	if got := extractLocation("Available in London, Paris and Tokyo"); got != "London / Paris / Tokyo" {
+		t.Errorf("多地点并列错误: %s", got)
+	}
+}

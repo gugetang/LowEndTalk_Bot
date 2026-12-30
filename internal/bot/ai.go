@@ -242,10 +242,12 @@ func ParseAIJSON(text string) (*OfferInfo, bool) {
 // 摘要为正文纯文本截断，订购链接取排序首选。
 func fallbackInfo(post Post, detail *Detail) *OfferInfo {
 	summary := truncateRunes(strings.Join(strings.Fields(detail.Text), " "), 400)
-	merchant := post.Author
-	if merchant == "" && detail != nil {
-		merchant = detail.Author
+	author := post.Author
+	if author == "" && detail != nil {
+		author = detail.Author
 	}
+	// 商家优先标题品牌名（发帖账号常与品牌不同，如账号 Skylight 发 PetroSky 帖）
+	merchant := extractMerchant(post.Title, author)
 	info := &OfferInfo{
 		IsOffer:  !IsStrongNonOfferTitle(post.Title),
 		Merchant: merchant,
