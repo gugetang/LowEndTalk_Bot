@@ -341,16 +341,18 @@ func settingsPage(active string, groups []string) http.HandlerFunc {
 				baseURL = f.Value
 			}
 		}
-		for _, group := range groups {
+		for i, group := range groups {
 			b.WriteString(`<div class="card"><h2>` + esc(group) + `</h2><div class="form-grid">`)
 			for _, f := range byGroup[group] {
 				b.WriteString(fieldHTMLWithBase(f, baseURL))
 			}
-			b.WriteString(`</div></div>`)
+			b.WriteString(`</div>`)
+			if i == len(groups)-1 {
+				b.WriteString(`<div class="actions actions-right"><button class="primary" type="submit">保存设置</button></div>`)
+			}
+			b.WriteString(`</div>`)
 		}
-		b.WriteString(`<div class="card save-bar"><button class="primary" type="submit">保存设置</button>
-<p class="muted">保存到 data/config.json，优先于环境变量；engine 下一轮扫描自动生效。
-后台账号密码仅由环境变量 ADMIN_USERNAME / ADMIN_PASSWORD 控制。</p></div></form>`)
+		b.WriteString(`</form>`)
 		if active == "scan" {
 			b.WriteString(exitsSectionHTML(cfg))
 		}
@@ -1038,8 +1040,6 @@ button.block{width:100%;margin-top:14px;padding:10px}
 form.inline{display:inline-block;margin-right:6px}
 .actions{margin:12px 0 2px;display:flex;gap:8px;flex-wrap:wrap}
 .actions-right{justify-content:flex-end}
-.save-bar{display:flex;align-items:center;gap:18px}
-.save-bar p{margin:0}
 .flash{background:var(--hover);border:1px solid var(--input-border);border-left:3px solid var(--focus);padding:10px 14px;border-radius:6px;margin:0 0 16px}
 h3{font-size:13px;margin:18px 0 4px;font-weight:600;color:var(--text-head)}
 .proxy-switch{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px}
@@ -1072,6 +1072,5 @@ details summary{cursor:pointer;color:var(--muted);font-size:12px;padding:2px 0}
   .stats{grid-template-columns:1fr 1fr}
   .form-grid{grid-template-columns:1fr}
   label.check{padding-top:4px}
-  .save-bar{flex-direction:column;align-items:stretch}
 }
 `
