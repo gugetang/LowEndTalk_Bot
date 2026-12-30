@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"html"
 	"log"
@@ -360,10 +361,16 @@ func settingsPage(active string, groups []string) http.HandlerFunc {
 		b.WriteString(flashHTML(r))
 		b.WriteString(`<form method="post" action="` + esc(r.URL.Path) + `">`)
 		b.WriteString(`<input type="hidden" name="_scope" value="` + esc(strings.Join(groups, ",")) + `">`)
+		baseURL := ""
+		for _, f := range cfg.EditableFields() {
+			if f.Key == "AI_BASE_URL" {
+				baseURL = f.Value
+			}
+		}
 		for _, group := range groups {
 			b.WriteString(`<div class="card"><h2>` + esc(group) + `</h2><div class="form-grid">`)
 			for _, f := range byGroup[group] {
-				b.WriteString(fieldHTML(f))
+				b.WriteString(fieldHTMLWithBase(f, baseURL))
 			}
 			b.WriteString(`</div></div>`)
 		}
@@ -374,7 +381,10 @@ func settingsPage(active string, groups []string) http.HandlerFunc {
 	}
 }
 
-func fieldHTML(f FieldMeta) string {
+func fieldHTML(f FieldMeta) string { return fieldHTMLWithBase(f, "") }
+
+// fieldHTMLWithBase 同 fieldHTML，另带当前接口地址，供模型下拉按接口联动。
+func fieldHTMLWithBase(f FieldMeta, baseURL string) string {
 	label := esc(f.Label) + ` <code>` + esc(f.Key) + `</code>`
 	switch {
 	case f.Kind == "bool":
@@ -399,9 +409,15 @@ func fieldHTML(f FieldMeta) string {
 		case "AI_BASE_URL":
 			return presetSelectHTML(f, aiBaseURLPresets, "https://api.openai.com/v1")
 		case "AI_MODEL":
-			return presetSelectHTML(f, aiModelPresets, "gpt-5.2")
+			models := aiModelsForBase(baseURL)
+			return presetSelectHTML(f, models, models[0])
 		case "AI_MODEL_FALLBACKS":
-			return presetSelectHTML(f, aiModelPresets, "gpt-5.4-mini")
+			models := aiModelsForBase(baseURL)
+			ph := models[0]
+			if len(models) > 1 {
+				ph = models[1]
+			}
+			return presetSelectHTML(f, models, ph)
 		}
 		return `<label>` + label + `<input name="` + esc(f.Key) +
 			`" value="` + esc(f.Value) + `"></label>`
@@ -448,35 +464,90 @@ func presetSelectHTML(f FieldMeta, presets []string, placeholder string) string 
 	b.WriteString(`<input name="` + esc(f.Key) + `" id="inp-` + esc(f.Key) +
 		`" value="` + esc(f.Value) + `" placeholder="` + esc(placeholder) + `"` + style + `>`)
 	b.WriteString(`</label>`)
-	if f.Key == "AI_BASE_URL" { // 同步脚本只输出一次
-		b.WriteString(`<script>function presetSync(k){var s=document.getElementById('sel-'+k),i=document.getElementById('inp-'+k);if(s.value==='__custom__'){i.style.display='';i.focus()}else{i.style.display='none';i.value=s.value}}</script>`)
+	if f.Key == "AI_BASE_URL" { // 联动脚本只输出一次
+		b.WriteString(aiLinkageScript())
 	}
 	return b.String()
 }
 
-// aiModelPresets 是 AI 设置页模型下拉框的预设（另有「自定义…」可自由输入）。
-var aiModelPresets = []string{
-	"gpt-5.2", "gpt-5.4-mini", "gpt-5-mini", "gpt-5-nano",
-	"gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini", "o4-mini",
-	"deepseek-chat", "deepseek-reasoner",
-	"qwen-max", "qwen-plus",
-	"glm-4.6", "kimi-k2",
-	"claude-sonnet-4-5",
-	"gemini-2.5-flash", "gemini-2.5-pro",
+// aiProvider 是一个预设接口及其对应模型列表（接口-模型联动）。
+type aiProvider struct {
+	URL    string
+	Models []string
+}
+
+var aiProviders = []aiProvider{
+	{"https://api.openai.com/v1", []string{"gpt-5.2", "gpt-5.4-mini", "gpt-5-mini", "gpt-5-nano", "gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini", "o4-mini"}},
+	{"https://openrouter.ai/api/v1", []string{"openai/gpt-5.2", "anthropic/claude-sonnet-4-5", "google/gemini-2.5-flash", "deepseek/deepseek-chat"}},
+	{"https://api.deepseek.com/v1", []string{"deepseek-chat", "deepseek-reasoner"}},
+	{"https://dashscope.aliyuncs.com/compatible-mode/v1", []string{"qwen-max", "qwen-plus", "qwen-turbo"}},
+	{"https://open.bigmodel.cn/api/paas/v4", []string{"glm-4.6", "glm-4.5-air"}},
+	{"https://api.moonshot.cn/v1", []string{"kimi-k2", "moonshot-v1-8k"}},
+	{"https://api.siliconflow.cn/v1", []string{"deepseek-ai/DeepSeek-V3", "Qwen/Qwen3-235B-A22B", "THUDM/GLM-4-32B-0414"}},
+	{"https://generativelanguage.googleapis.com/v1beta/openai/", []string{"gemini-2.5-flash", "gemini-2.5-pro"}},
+	{"https://api.x.ai/v1", []string{"grok-4", "grok-4-fast"}},
+	{"https://api.groq.com/openai/v1", []string{"llama-3.3-70b-versatile", "openai/gpt-oss-120b"}},
 }
 
 // aiBaseURLPresets 是 AI 设置页接口地址下拉框的预设（另有「自定义…」可自由输入）。
-var aiBaseURLPresets = []string{
-	"https://api.openai.com/v1",
-	"https://openrouter.ai/api/v1",
-	"https://api.deepseek.com/v1",
-	"https://dashscope.aliyuncs.com/compatible-mode/v1",
-	"https://open.bigmodel.cn/api/paas/v4",
-	"https://api.moonshot.cn/v1",
-	"https://api.siliconflow.cn/v1",
-	"https://generativelanguage.googleapis.com/v1beta/openai/",
-	"https://api.x.ai/v1",
-	"https://api.groq.com/openai/v1",
+var aiBaseURLPresets = func() []string {
+	out := make([]string, len(aiProviders))
+	for i, p := range aiProviders {
+		out[i] = p.URL
+	}
+	return out
+}()
+
+// aiAllModelPresets 是全部预设模型（去重保序），自定义接口时用。
+var aiAllModelPresets = func() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, p := range aiProviders {
+		for _, m := range p.Models {
+			if !seen[m] {
+				seen[m] = true
+				out = append(out, m)
+			}
+		}
+	}
+	return out
+}()
+
+// aiModelsForBase 返回接口地址对应的模型列表：
+// 预设接口只给该接口的模型；未设置按默认 OpenAI；自定义接口给全部预设。
+func aiModelsForBase(baseURL string) []string {
+	baseURL = strings.TrimSpace(baseURL)
+	if baseURL == "" {
+		return aiProviders[0].Models
+	}
+	for _, p := range aiProviders {
+		if p.URL == baseURL {
+			return p.Models
+		}
+	}
+	return aiAllModelPresets
+}
+
+// aiLinkageScript 输出接口-模型联动脚本：
+// 主动切换到预设接口时，模型下拉只剩该接口模型+自定义，
+// 主模型自动选第一个、备用选第二个；切到自定义接口时显示全部预设并保留当前模型值。
+func aiLinkageScript() string {
+	byURL := map[string][]string{}
+	for _, p := range aiProviders {
+		byURL[p.URL] = p.Models
+	}
+	data, _ := json.Marshal(map[string]any{"byURL": byURL, "all": aiAllModelPresets})
+	return `<script>var AI_PROVIDERS=` + string(data) + `;
+function presetSync(k){var s=document.getElementById('sel-'+k),i=document.getElementById('inp-'+k);if(s.value==='__custom__'){i.style.display='';i.focus()}else{i.style.display='none';i.value=s.value}if(k==='AI_BASE_URL'){aiLinkModels(s.value)}}
+function aiFillModels(k,models,autoIdx){var s=document.getElementById('sel-'+k),i=document.getElementById('inp-'+k);if(!s||!i)return;var cur=i.value;s.innerHTML='';var ph=models[Math.min(autoIdx,models.length-1)];var o=document.createElement('option');o.value='';o.textContent='（未设置，默认 '+ph+'）';s.appendChild(o);models.forEach(function(m){var op=document.createElement('option');op.value=m;op.textContent=m;s.appendChild(op)});var oc=document.createElement('option');oc.value='__custom__';oc.textContent='自定义…';s.appendChild(oc);i.placeholder=ph;
+if(autoIdx>=0&&models.length){s.value=models[Math.min(autoIdx,models.length-1)];i.value=s.value;i.style.display='none'}
+else if(models.indexOf(cur)>=0){s.value=cur;i.style.display='none'}
+else if(cur){s.value='__custom__';i.style.display=''}
+else{s.value='';i.value='';i.style.display='none'}}
+function aiLinkModels(base){if(base==='__custom__'){aiFillModels('AI_MODEL',AI_PROVIDERS.all,-1);aiFillModels('AI_MODEL_FALLBACKS',AI_PROVIDERS.all,-1);return}
+var models=AI_PROVIDERS.byURL[base]||AI_PROVIDERS.byURL['https://api.openai.com/v1'];
+aiFillModels('AI_MODEL',models,0);aiFillModels('AI_MODEL_FALLBACKS',models,1)}
+</script>`
 }
 
 func handleSettingsSave(w http.ResponseWriter, r *http.Request) {

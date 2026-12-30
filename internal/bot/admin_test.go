@@ -101,12 +101,15 @@ func TestAIPresetSelectFieldHTML(t *testing.T) {
 	if strings.Contains(base, "<datalist") {
 		t.Errorf("不应再用 datalist，得到 %s", base)
 	}
-	// 主模型未设置：选中「未设置」，input 隐藏
+	// 主模型未设置（无接口上下文按默认 OpenAI）：只显示 OpenAI 模型，选中「未设置」，input 隐藏
 	main := fieldHTML(FieldMeta{Key: "AI_MODEL", Label: "主模型", Kind: "string"})
-	for _, want := range []string{`<select id="sel-AI_MODEL"`, `<option value="" selected>`, `<option value="gpt-5.2">`, `<option value="deepseek-chat">`, `<option value="gemini-2.5-pro">`, `placeholder="gpt-5.2"`, `style="display:none"`} {
+	for _, want := range []string{`<select id="sel-AI_MODEL"`, `<option value="" selected>（未设置，默认 gpt-5.2）</option>`, `<option value="gpt-5.2">`, `<option value="o4-mini">`, `placeholder="gpt-5.2"`, `style="display:none"`} {
 		if !strings.Contains(main, want) {
 			t.Errorf("主模型字段应包含 %s，得到 %s", want, main)
 		}
+	}
+	if strings.Contains(main, "deepseek-chat") || strings.Contains(main, "gemini-2.5-pro") {
+		t.Errorf("OpenAI 接口下不应出现其他接口模型，得到 %s", main)
 	}
 	if strings.Contains(main, "function presetSync") {
 		t.Errorf("同步脚本只应输出一次，得到 %s", main)
@@ -120,5 +123,35 @@ func TestAIPresetSelectFieldHTML(t *testing.T) {
 	saved := fieldHTML(FieldMeta{Key: "AI_MODEL", Label: "主模型", Kind: "string", Value: "my-model"})
 	if !strings.Contains(saved, `<option value="__custom__" selected>`) || !strings.Contains(saved, `value="my-model"`) || strings.Contains(saved, `style="display:none"`) {
 		t.Errorf("自定义已存值应选中自定义并回填可见，得到 %s", saved)
+	}
+	// 联动：DeepSeek 接口下主/备用只显示 DeepSeek 模型，默认提示不再是 gpt
+	ds := fieldHTMLWithBase(FieldMeta{Key: "AI_MODEL", Label: "主模型", Kind: "string"}, "https://api.deepseek.com/v1")
+	for _, want := range []string{`（未设置，默认 deepseek-chat）`, `<option value="deepseek-chat">`, `<option value="deepseek-reasoner">`, `placeholder="deepseek-chat"`} {
+		if !strings.Contains(ds, want) {
+			t.Errorf("DeepSeek 主模型应包含 %s，得到 %s", want, ds)
+		}
+	}
+	if strings.Contains(ds, "gpt-") {
+		t.Errorf("DeepSeek 接口下不应出现 GPT 模型，得到 %s", ds)
+	}
+	dsFb := fieldHTMLWithBase(FieldMeta{Key: "AI_MODEL_FALLBACKS", Label: "备用模型", Kind: "string"}, "https://api.deepseek.com/v1")
+	if !strings.Contains(dsFb, `（未设置，默认 deepseek-reasoner）`) || !strings.Contains(dsFb, `placeholder="deepseek-reasoner"`) {
+		t.Errorf("DeepSeek 备用模型默认应为 deepseek-reasoner，得到 %s", dsFb)
+	}
+	// 已存 DeepSeek 模型回填选中，不被覆盖
+	dsSaved := fieldHTMLWithBase(FieldMeta{Key: "AI_MODEL", Label: "主模型", Kind: "string", Value: "deepseek-reasoner"}, "https://api.deepseek.com/v1")
+	if !strings.Contains(dsSaved, `<option value="deepseek-reasoner" selected>`) {
+		t.Errorf("已存模型应回填选中，得到 %s", dsSaved)
+	}
+	// 自定义接口：显示全部预设模型
+	custom := fieldHTMLWithBase(FieldMeta{Key: "AI_MODEL", Label: "主模型", Kind: "string"}, "https://my.example.com/v1")
+	for _, want := range []string{`<option value="gpt-5.2">`, `<option value="deepseek-chat">`, `<option value="gemini-2.5-pro">`, `<option value="grok-4">`} {
+		if !strings.Contains(custom, want) {
+			t.Errorf("自定义接口应显示全部预设 %s，得到 %s", want, custom)
+		}
+	}
+	// 联动脚本含接口->模型映射与自动选首/次模型
+	if !strings.Contains(base, "AI_PROVIDERS") || !strings.Contains(base, `"https://api.deepseek.com/v1":["deepseek-chat","deepseek-reasoner"]`) || !strings.Contains(base, "aiLinkModels") {
+		t.Errorf("接口字段应输出联动脚本，得到 %s", base)
 	}
 }
