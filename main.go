@@ -8,7 +8,7 @@
 //	lowendtalk_bot all               同进程同时跑 engine + admin（单容器/单服务部署）
 //	lowendtalk_bot version           显示版本
 //
-// 作者：Aliang
+//
 package main
 
 import (
@@ -76,7 +76,7 @@ func main() {
 		cancel()
 		<-errCh
 	case "version", "--version", "-v":
-		fmt.Printf("LowEndTalk_Bot %s（作者 Aliang）\n", version)
+		fmt.Printf("LowEndTalk_Bot %s\n", version)
 	default:
 		usage()
 		os.Exit(2)
@@ -84,7 +84,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintf(os.Stderr, `LowEndTalk_Bot %s（作者 Aliang）
+	fmt.Fprintf(os.Stderr, `LowEndTalk_Bot %s
 
 用法:
   lowendtalk_bot engine [--once] [--dry-run]   扫描推送

@@ -1,7 +1,7 @@
 package bot
 
 // engine：定时扫描 LowEndTalk 分类新帖（RSS feed + HTML 列表合并、多分类翻页），
-// 并发抓详情、AI 提取后推送 Telegram。作者：Aliang
+// 并发抓详情、AI 提取后推送 Telegram
 
 import (
 	"context"

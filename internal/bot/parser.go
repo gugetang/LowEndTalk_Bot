@@ -2,7 +2,7 @@ package bot
 
 // LowEndTalk 页面解析：分类列表页（标题/作者/浏览/回复/最后回复/置顶/分页）
 // 与帖子详情页首帖正文（表格/图片/链接结构化、编辑时间、订购链接排序）。
-// 基于 golang.org/x/net/html。作者：Aliang
+// 基于 golang.org/x/net/html
 
 import (
 	"bytes"

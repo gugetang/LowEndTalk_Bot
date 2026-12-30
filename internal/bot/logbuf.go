@@ -1,7 +1,7 @@
 package bot
 
 // 运行日志环形缓冲：log 包输出同时写 stderr（docker logs）和内存缓冲，
-// 后台 /logs 页可直接查看最近日志。作者：Aliang
+// 后台 /logs 页可直接查看最近日志
 
 import (
 	"io"

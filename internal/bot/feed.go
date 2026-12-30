@@ -1,7 +1,7 @@
 package bot
 
 // RSS feed 数据源：分类 feed（分类页 URL + /feed.rss）带发帖时间与作者，
-// 与 HTML 列表合并去重后作为候选帖。作者：Aliang
+// 与 HTML 列表合并去重后作为候选帖
 
 import (
 	"bytes"

@@ -2,7 +2,7 @@ package bot
 
 // 出口管理：代理 URL 校验、策略轮换、Cloudflare 拦截检测与自动切换、健康检测。
 // HTTP/HTTPS 代理走 net/http Transport.Proxy，SOCKS5 走 golang.org/x/net/proxy。
-// 作者：Aliang
+//
 
 import (
 	"context"

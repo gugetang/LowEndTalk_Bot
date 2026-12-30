@@ -1,5 +1,5 @@
 # LowEndTalk_Bot 多架构镜像：buildx 交叉编译 linux/amd64、linux/arm64、linux/arm/v7。
-# 作者：Aliang
+#
 #
 # 构建示例（多架构 manifest）：
 #   docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 \

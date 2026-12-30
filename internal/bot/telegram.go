@@ -1,7 +1,7 @@
 package bot
 
 // Telegram 推送：HTML 格式、隐藏链接、转义与防自动跳转处理。
-// 作者：Aliang
+//
 
 import (
 	"bytes"

@@ -2,7 +2,7 @@ package bot
 
 // 网页后台：账号密码登录（签名 session cookie），左侧导航
 // （仪表盘 / AI 设置 / Telegram / 扫描设置（含出口管理）/ 日志），
-// 冷灰蓝单色主题。默认端口 3344。作者：Aliang
+// 冷灰蓝单色主题。默认端口 3344
 
 import (
 	"context"
@@ -1058,7 +1058,7 @@ func redirectMsg(w http.ResponseWriter, r *http.Request, path, msg string) {
 	http.Redirect(w, r, path, http.StatusSeeOther)
 }
 
-const projectFooterHTML = `<footer class="project-footer"><span>© 2026 Aliang · LowEndTalk_Bot</span><a class="github-link" href="https://github.com/gugetang/LowEndTalk_Bot" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></a></footer>`
+const projectFooterHTML = `<footer class="project-footer"><span>© 2026 LowEndTalk_Bot</span><span aria-hidden="true">·</span><a class="github-link" href="https://github.com/gugetang/LowEndTalk_Bot" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><span>GitHub</span></a></footer>`
 
 var navItems = []struct{ key, label, href string }{
 	{"dashboard", "仪表盘", "/"},
@@ -1132,7 +1132,7 @@ h2{font-size:15px;margin:0 0 14px;font-weight:600;color:var(--text-head)}
 .sidebar .logout{margin:auto 20px 0}
 .sidebar .logout button{width:100%}
 .project-footer{color:var(--faint);font-size:12px;margin-top:28px;padding-top:14px;border-top:1px solid var(--border-soft);display:flex;align-items:center;gap:7px}
-.project-footer .github-link{display:inline-flex;align-items:center;line-height:0}
+.project-footer .github-link{display:inline-flex;align-items:center;gap:4px;line-height:1}
 .project-footer a{color:var(--muted)}
 .project-footer a:hover{color:var(--link)}
 .topbar{display:none}

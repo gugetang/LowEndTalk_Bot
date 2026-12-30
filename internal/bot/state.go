@@ -1,7 +1,7 @@
 package bot
 
 // 运行状态持久化：去重、失败计数、推送历史、engine 状态、出口健康结果。
-// 全部存放在 data/state.json，原子写入。作者：Aliang
+// 全部存放在 data/state.json，原子写入
 
 import (
 	"crypto/sha256"
