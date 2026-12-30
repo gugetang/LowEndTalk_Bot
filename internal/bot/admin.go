@@ -2,7 +2,7 @@ package bot
 
 // 网页后台：账号密码登录（签名 session cookie），左侧导航
 // （仪表盘 / AI 设置 / Telegram / 扫描设置（含出口管理）/ 日志），
-// 冷灰蓝单色主题。默认端口 2918。作者：Alilang
+// 冷灰蓝单色主题。默认端口 3344。作者：Alilang
 
 import (
 	"context"

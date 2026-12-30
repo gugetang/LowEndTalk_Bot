@@ -4,7 +4,7 @@
 //
 //	lowendtalk_bot engine            定时扫描推送
 //	lowendtalk_bot engine --once     只扫描一轮（可加 --dry-run 只打印不推送）
-//	lowendtalk_bot admin             启动网页后台（默认 2918 端口）
+//	lowendtalk_bot admin             启动网页后台（默认 3344 端口）
 //	lowendtalk_bot all               同进程同时跑 engine + admin（单容器/单服务部署）
 //	lowendtalk_bot version           显示版本
 //
@@ -88,7 +88,7 @@ func usage() {
 
 用法:
   lowendtalk_bot engine [--once] [--dry-run]   扫描推送
-  lowendtalk_bot admin                          网页后台（2918）
+  lowendtalk_bot admin                          网页后台（3344）
   lowendtalk_bot all                            同进程 engine + admin
   lowendtalk_bot version                        版本
 `, version)

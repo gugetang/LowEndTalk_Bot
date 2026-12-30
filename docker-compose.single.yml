@@ -13,8 +13,8 @@ services:
     environment:
       DATA_DIR: /app/data
       ADMIN_HOST: 0.0.0.0
-      ADMIN_PORT: "2918"
+      ADMIN_PORT: "3344"
     ports:
-      - "2918:2918"
+      - "3344:3344"
     volumes:
       - ./data:/app/data

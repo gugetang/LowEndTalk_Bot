@@ -28,7 +28,7 @@
 
 镜像与二进制均支持多架构：`linux/amd64`、`linux/arm64`、`linux/arm/v7`（树莓派等），
 Docker 拉镜像时自动匹配本机架构。数据（`config.json` / `state.json`）存放在数据目录。
-打开后台：`http://服务器IP:2918`，用配置的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 登录。
+打开后台：`http://服务器IP:3344`，用配置的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 登录。
 
 ### 方式一：Docker Compose（推荐）
 
@@ -43,7 +43,7 @@ services:
     restart: unless-stopped
     init: true
     ports:
-      - "2918:2918"
+      - "3344:3344"
     environment:
       # 管理后台账号（首次启动生效，改密码在后台或改这里后删 data/config.json）
       ADMIN_USERNAME: admin
@@ -68,7 +68,7 @@ services:
 docker compose up -d
 ```
 
-打开 `http://服务器IP:2918` 登录后台。升级：`docker compose pull && docker compose up -d`。
+打开 `http://服务器IP:3344` 登录后台。升级：`docker compose pull && docker compose up -d`。
 数据目录 `./data` 权限由容器启动时自动处理（chown 后降权运行），宿主机上不用手动改权限。
 
 备选：仓库另有 `docker-compose.single.yml`（`.env` 文件配置版，参考 `.env.example`），
@@ -112,7 +112,7 @@ go build -trimpath -ldflags="-s -w" -o lowendtalk_bot .
 ./lowendtalk_bot all                  # engine + admin 同进程
 ./lowendtalk_bot engine               # 只定时扫描推送
 ./lowendtalk_bot engine --once --dry-run   # 只扫一轮并打印将要推送的消息
-./lowendtalk_bot admin                # 只网页后台（2918）
+./lowendtalk_bot admin                # 只网页后台（3344）
 go test ./...                         # 运行测试
 ```
 

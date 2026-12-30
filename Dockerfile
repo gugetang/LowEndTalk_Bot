@@ -42,9 +42,9 @@ COPY --from=build /out/lowendtalk_bot /app/lowendtalk_bot
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 # 不设 USER：entrypoint 以 root 修数据目录权限后 su-exec 降权到 appuser。
-ENV DATA_DIR=/app/data ADMIN_HOST=0.0.0.0 ADMIN_PORT=2918
+ENV DATA_DIR=/app/data ADMIN_HOST=0.0.0.0 ADMIN_PORT=3344
 VOLUME ["/app/data"]
-EXPOSE 2918
+EXPOSE 3344
 ENTRYPOINT ["/entrypoint.sh"]
 # 默认单容器同时跑 engine + admin；分开部署时用 command 覆盖为 engine / admin。
 CMD ["all"]

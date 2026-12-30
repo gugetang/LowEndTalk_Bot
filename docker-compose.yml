@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     init: true
     ports:
-      - "2918:2918"
+      - "3344:3344"
     environment:
       # 管理后台账号（首次启动生效，改密码在后台或改这里后删 data/config.json）
       ADMIN_USERNAME: admin

@@ -136,7 +136,7 @@ TG_CHAT_ID=
 ADMIN_USERNAME=admin
 ADMIN_PASSWORD=
 ADMIN_HOST=0.0.0.0
-ADMIN_PORT=2918
+ADMIN_PORT=3344
 EOF
   fi
   chmod 0600 "${CONF_DIR}/.env"
@@ -192,5 +192,5 @@ log ""
 log "完成。下一步："
 log "  1. 编辑配置:  vi ${CONF_DIR}/.env"
 log "  2. 重启服务:  systemctl restart lowendtalk-bot"
-log "  3. 打开后台:  http://服务器IP:2918"
+log "  3. 打开后台:  http://服务器IP:3344"
 log "  4. 看日志:    journalctl -u lowendtalk-bot -f"

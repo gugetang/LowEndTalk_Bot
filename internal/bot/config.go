@@ -119,7 +119,7 @@ func defaultConfig() *Config {
 		AdminUsername:       "admin",
 		AdminPassword:       "admin",
 		AdminHost:           "0.0.0.0",
-		AdminPort:           2918,
+		AdminPort:           3344,
 		AdminSessionHours:   24,
 	}
 }
