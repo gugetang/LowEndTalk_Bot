@@ -2,7 +2,7 @@
 
 扫描 LowEndTalk Offers 等分类新帖（RSS feed + HTML 列表合并、多分类翻页），用 AI 提取中文线报（标题 / 商家 / 套餐配置 / 价格 / 优惠码 / 购买链接 / 帖子链接），推送到 Telegram。支持多出口代理轮换，抓取被 Cloudflare 拦截时自动切换出口。
 
-© 2026 Alilang · [LowEndTalk_Bot](https://github.com/gugetang/LowEndTalk_Bot)
+© 2026 Aliang · [LowEndTalk_Bot](https://github.com/gugetang/LowEndTalk_Bot)
 
 ## 功能
 

@@ -1,7 +1,7 @@
 package bot
 
 // 配置加载：默认值 < 环境变量 < data/config.json（后台保存，优先级最高）。
-// 作者：Alilang
+// 作者：Aliang
 
 import (
 	"encoding/json"

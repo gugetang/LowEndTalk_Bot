@@ -2,7 +2,7 @@ package bot
 
 // AI 提取：OpenAI 兼容接口，把帖子正文提取成中文线报结构化字段。
 // 主模型失败依次尝试备用模型；全部失败或解析失败降级为纯文本摘要。
-// 作者：Alilang
+// 作者：Aliang
 
 import (
 	"bytes"

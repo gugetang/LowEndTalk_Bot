@@ -1,5 +1,5 @@
 #!/bin/sh
-# LowEndTalk_Bot 一键安装脚本（作者：Alilang）
+# LowEndTalk_Bot 一键安装脚本（作者：Aliang）
 #
 # 用法：
 #   curl -fsSL https://raw.githubusercontent.com/gugetang/LowEndTalk_Bot/main/install.sh | sudo sh

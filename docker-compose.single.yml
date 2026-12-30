@@ -1,5 +1,5 @@
 # LowEndTalk_Bot 单容器：engine + admin 同进程（command: all），一个容器搞定。
-# 作者：Alilang
+# 作者：Aliang
 # 用法：cp .env.example .env 后修改，再 docker compose -f docker-compose.single.yml up -d
 services:
   LowEndTalk_Bot:

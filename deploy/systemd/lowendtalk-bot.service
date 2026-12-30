@@ -1,5 +1,5 @@
 # LowEndTalk_Bot 单服务部署：同进程 engine + admin（推荐，二进制直跑用这个）。
-# 作者：Alilang
+# 作者：Aliang
 # 安装：cp deploy/systemd/lowendtalk-bot.service /etc/systemd/system/
 #       systemctl daemon-reload && systemctl enable --now lowendtalk-bot
 # 配置：/etc/lowendtalk-bot/.env（参考 .env.example），数据：/var/lib/lowendtalk-bot/data

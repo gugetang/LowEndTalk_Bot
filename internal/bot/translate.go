@@ -2,7 +2,7 @@ package bot
 
 // 谷歌翻译提取：纯文本提取后把标题译成中文再推送，
 // 不需要 AI 接口与 Key。走扫描出口策略，失败降级原文不阻塞推送。
-// 作者：Alilang
+// 作者：Aliang
 
 import (
 	"context"

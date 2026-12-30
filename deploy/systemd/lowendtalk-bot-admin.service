@@ -1,5 +1,5 @@
 # LowEndTalk_Bot admin 单独服务（与 engine 分开部署时用；单服务部署用 lowendtalk-bot.service）。
-# 作者：Alilang
+# 作者：Aliang
 [Unit]
 Description=LowEndTalk_Bot admin (web UI, port 3344)
 After=network-online.target

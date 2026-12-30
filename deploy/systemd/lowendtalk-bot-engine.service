@@ -1,5 +1,5 @@
 # LowEndTalk_Bot engine 单独服务（与 admin 分开部署时用；单服务部署用 lowendtalk-bot.service）。
-# 作者：Alilang
+# 作者：Aliang
 [Unit]
 Description=LowEndTalk_Bot engine (scan & push)
 After=network-online.target

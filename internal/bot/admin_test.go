@@ -142,7 +142,7 @@ func TestProjectFooterOnAdminAndLogin(t *testing.T) {
 		render(rec)
 		body := rec.Body.String()
 		for _, want := range []string{
-			`© 2026 Alilang · <a href="https://github.com/gugetang/LowEndTalk_Bot" target="_blank" rel="noopener noreferrer">LowEndTalk_Bot</a>`,
+			`© 2026 Aliang · LowEndTalk_Bot</span><a class="github-link" href="https://github.com/gugetang/LowEndTalk_Bot" target="_blank" rel="noopener noreferrer" aria-label="GitHub"`,
 			`class="project-footer"`,
 		} {
 			if !strings.Contains(body, want) {

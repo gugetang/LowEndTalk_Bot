@@ -1,4 +1,4 @@
-# LowEndTalk_Bot 二进制发布配置（GoReleaser v2，作者：Alilang）
+# LowEndTalk_Bot 二进制发布配置（GoReleaser v2，作者：Aliang）
 # tag 触发时由 .github/workflows/release.yml 调用，产出三架构 tar.gz + checksums.txt。
 # 本地试跑：goreleaser release --snapshot --clean（产物在 dist/）
 version: 2
