@@ -549,7 +549,7 @@ func RunEngine(ctx context.Context) error {
 		}
 
 		// 自动健康检测
-		if cfg.ExitHealthInterval > 0 && len(cfg.Exits) > 0 &&
+		if cfg.ProxyOn() && cfg.ExitHealthInterval > 0 && len(cfg.Exits) > 0 &&
 			time.Since(lastHealthCheck) >= time.Duration(cfg.ExitHealthInterval)*time.Second {
 			lastHealthCheck = time.Now()
 			results := em.CheckAllHealth(ctx)

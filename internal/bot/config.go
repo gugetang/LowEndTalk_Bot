@@ -63,13 +63,18 @@ type Config struct {
 	ReplyWatch          bool   `json:"REPLY_WATCH" env:"REPLY_WATCH" label:"回帖补推（活动帖新回复含配置/价格/优惠码时补推）" group:"扫描"`
 	ReplyWatchDays      int    `json:"REPLY_WATCH_DAYS" env:"REPLY_WATCH_DAYS" label:"回帖补推窗口天数（0=跟随最近 N 天）" group:"扫描"`
 
-	// 出口策略
-	ExitStrategy       string `json:"EXIT_STRATEGY" env:"EXIT_STRATEGY" label:"出口策略 direct_first/round_robin/pinned" group:"出口策略"`
-	ExitPinnedID       string `json:"EXIT_PINNED_ID" env:"EXIT_PINNED_ID" label:"pinned 指定出口 ID" group:"出口策略"`
-	ExitHealthInterval int    `json:"EXIT_HEALTH_INTERVAL" env:"EXIT_HEALTH_INTERVAL" label:"自动健康检测间隔（秒，0=关）" group:"出口策略"`
-	ExitHealthTimeout  int    `json:"EXIT_HEALTH_TIMEOUT" env:"EXIT_HEALTH_TIMEOUT" label:"健康检测超时（秒）" group:"出口策略"`
-	ExitIPCheckURL     string `json:"EXIT_IP_CHECK_URL" env:"EXIT_IP_CHECK_URL" label:"出口 IP 查询接口" group:"出口策略"`
-	ExitLETCheckURL    string `json:"EXIT_LET_CHECK_URL" env:"EXIT_LET_CHECK_URL" label:"健康检测 LET 地址" group:"出口策略"`
+	// 出口代理开关：nil 表示未设置，按现有配置推导（有启用出口则开）。
+	// 后台扫描设置页「使用代理」开关保存到 config.json 的 proxy_enabled；
+	// 环境变量 PROXY_ENABLED 可配。关 = 全部直连，出口配置保留。
+	ProxyEnabled *bool `json:"proxy_enabled" env:"PROXY_ENABLED"`
+
+	// 出口内部参数（不在后台显示，仅环境变量/config.json 可配，保存不丢已存值）
+	ExitStrategy       string `json:"EXIT_STRATEGY" env:"EXIT_STRATEGY"`
+	ExitPinnedID       string `json:"EXIT_PINNED_ID" env:"EXIT_PINNED_ID"`
+	ExitHealthInterval int    `json:"EXIT_HEALTH_INTERVAL" env:"EXIT_HEALTH_INTERVAL"`
+	ExitHealthTimeout  int    `json:"EXIT_HEALTH_TIMEOUT" env:"EXIT_HEALTH_TIMEOUT"`
+	ExitIPCheckURL     string `json:"EXIT_IP_CHECK_URL" env:"EXIT_IP_CHECK_URL"`
+	ExitLETCheckURL    string `json:"EXIT_LET_CHECK_URL" env:"EXIT_LET_CHECK_URL"`
 
 	// 后台（仅环境变量，不在后台页面修改）
 	AdminUsername      string `json:"-" env:"ADMIN_USERNAME"`
@@ -254,6 +259,10 @@ func readConfigFile() map[string]json.RawMessage {
 func LoadConfig() *Config {
 	cfg := defaultConfig()
 	applyEnv(cfg)
+	if raw, ok := os.LookupEnv("PROXY_ENABLED"); ok && strings.TrimSpace(raw) != "" {
+		on := parseBool(raw)
+		cfg.ProxyEnabled = &on
+	}
 	cfg.Exits = envExits()
 	// config.json 覆盖：只覆盖文件中出现的键
 	if data, err := os.ReadFile(configPath()); err == nil {
@@ -264,6 +273,11 @@ func LoadConfig() *Config {
 			if _, ok := raw["extract_mode"]; !ok {
 				if v, ok := raw["EXTRACT_MODE"]; ok {
 					_ = json.Unmarshal(v, &cfg.ExtractMode)
+				}
+			}
+			if _, ok := raw["proxy_enabled"]; !ok {
+				if v, ok := raw["PROXY_ENABLED"]; ok {
+					_ = json.Unmarshal(v, &cfg.ProxyEnabled)
 				}
 			}
 		}
@@ -323,6 +337,20 @@ func (c *Config) AIModels() []string {
 		add(m)
 	}
 	return models
+}
+
+// ProxyOn 返回是否使用代理：显式配置（config.json proxy_enabled / env
+// PROXY_ENABLED）优先；未设置时有启用出口则开，否则关。
+func (c *Config) ProxyOn() bool {
+	if c.ProxyEnabled != nil {
+		return *c.ProxyEnabled
+	}
+	for _, e := range c.Exits {
+		if e.Enabled {
+			return true
+		}
+	}
+	return false
 }
 
 // FindExit 按 ID 查找出口。

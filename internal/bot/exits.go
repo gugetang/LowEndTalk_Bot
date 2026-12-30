@@ -184,45 +184,33 @@ func exitCandidate(e Exit) Candidate {
 
 var directCandidate = Candidate{Exit: nil, ProxyURL: "", Label: "直连"}
 
-// Candidates 按 EXIT_STRATEGY 返回本次抓取的出口尝试顺序。
-//   - direct_first：直连优先，失败依次切代理
-//   - round_robin：启用出口间轮询（无可用出口时直连）
-//   - pinned：只用指定出口（即使禁用/失效也用；找不到则无候选）
+// Candidates 返回本次抓取的出口尝试顺序（固定内部逻辑，不暴露配置）：
+// 代理关时全部直连；开时直连优先，失败依次切代理，代理间轮换起始位置。
 func (m *ExitManager) Candidates() []Candidate {
-	switch m.Cfg.ExitStrategy {
-	case "round_robin":
-		exits := m.usableExits()
-		if len(exits) == 0 {
-			return []Candidate{directCandidate}
-		}
-		start := m.State.NextRR() % len(exits)
-		var out []Candidate
-		for i := 0; i < len(exits); i++ {
-			out = append(out, exitCandidate(exits[(start+i)%len(exits)]))
-		}
-		return out
-	case "pinned":
-		if e := m.Cfg.FindExit(m.Cfg.ExitPinnedID); e != nil {
-			return []Candidate{exitCandidate(*e)}
-		}
-		return nil
-	default: // direct_first
-		out := []Candidate{directCandidate}
-		for _, e := range m.usableExits() {
-			out = append(out, exitCandidate(e))
-		}
+	out := []Candidate{directCandidate}
+	if !m.Cfg.ProxyOn() {
 		return out
 	}
+	exits := m.usableExits()
+	if len(exits) == 0 {
+		return out
+	}
+	start := m.State.NextRR() % len(exits)
+	for i := 0; i < len(exits); i++ {
+		out = append(out, exitCandidate(exits[(start+i)%len(exits)]))
+	}
+	return out
 }
 
-// ProxyCandidates 按 AI/TG 的出口方式返回候选：direct / follow（跟随出口策略）/ pinned。
+// ProxyCandidates 按 AI/TG 的出口方式返回候选：direct / follow（跟随扫描出口）/ pinned。
+// 代理总开关关闭时一律直连。
 func (m *ExitManager) ProxyCandidates(mode, pinnedID string) []Candidate {
+	if !m.Cfg.ProxyOn() {
+		return []Candidate{directCandidate}
+	}
 	switch mode {
 	case "follow":
-		if cands := m.Candidates(); len(cands) > 0 {
-			return cands
-		}
-		return []Candidate{directCandidate}
+		return m.Candidates()
 	case "pinned":
 		if e := m.Cfg.FindExit(pinnedID); e != nil {
 			return []Candidate{exitCandidate(*e)}
@@ -262,9 +250,6 @@ var browserHeaders = map[string]string{
 // 全部失败返回 *AllExitsError。非拦截的 HTTP 状态（如 404）直接返回。
 func (m *ExitManager) Fetch(ctx context.Context, rawURL string) (*FetchResult, error) {
 	cands := m.Candidates()
-	if len(cands) == 0 {
-		return nil, &AllExitsError{Errors: []string{"pinned 策略指定的出口不存在: " + m.Cfg.ExitPinnedID}}
-	}
 	timeout := time.Duration(m.Cfg.FetchTimeout) * time.Second
 	allErr := &AllExitsError{}
 	for _, cand := range cands {

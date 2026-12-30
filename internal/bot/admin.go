@@ -67,7 +67,7 @@ func NewAdminHandler() http.Handler {
 	mux.HandleFunc("POST /exits/delete", requireAuth(handleExitDelete))
 	mux.HandleFunc("POST /exits/toggle", requireAuth(handleExitToggle))
 	mux.HandleFunc("POST /exits/test", requireAuth(handleExitTest))
-	mux.HandleFunc("POST /exits/strategy", requireAuth(handleStrategySave))
+	mux.HandleFunc("POST /exits/proxy", requireAuth(handleProxyToggle))
 	return mux
 }
 
@@ -215,7 +215,7 @@ func handleDashboard(w http.ResponseWriter, r *http.Request) {
 	b.WriteString(`<div class="stats">`)
 	b.WriteString(statCard("今日推送", strconv.Itoa(todayPushed), "条新帖线报", ""))
 	b.WriteString(statCard("累计已推送", strconv.Itoa(eng.TotalPushed), "去重库内帖子", ""))
-	b.WriteString(statCard("出口状态", exitText, "策略 "+cfg.ExitStrategy, exitDot))
+	b.WriteString(statCard("出口状态", exitText, map[bool]string{true: "代理已开启", false: "代理已关闭，直连"}[cfg.ProxyOn()], exitDot))
 	b.WriteString(statCard("下次扫描", orDash(shortTime(eng.NextScanAt)),
 		fmt.Sprintf("间隔 %d–%d 秒", cfg.ScanIntervalMin, cfg.ScanIntervalMax), engDot))
 	b.WriteString(`</div>`)
@@ -645,58 +645,30 @@ func handleSettingsSave(w http.ResponseWriter, r *http.Request) {
 
 // --- 出口管理 ---
 
-// exitsSectionHTML 出口管理分区（整合在扫描设置页）：策略 + 列表 + 新增。
+// exitsSectionHTML 出口代理分区（整合在扫描设置页）：使用代理开关 + 出口列表 + 新增，
+// 一个卡片。策略固定内部逻辑（直连优先、失败切代理、代理间轮换），不暴露配置。
 func exitsSectionHTML(cfg *Config) string {
 	state := LoadState()
+	on := cfg.ProxyOn()
 	var b strings.Builder
-	b.WriteString(`<div id="exits"></div>`)
-
-	// 策略表单
-	b.WriteString(`<div class="card"><h2>出口策略</h2>
-<form method="post" action="/exits/strategy"><div class="form-grid">
-<label>策略
-<select name="EXIT_STRATEGY">`)
-	for _, opt := range []struct{ value, label string }{
-		{"direct_first", "direct_first（直连优先，失败切代理）"},
-		{"round_robin", "round_robin（出口轮询）"},
-		{"pinned", "pinned（指定一条出口）"},
-	} {
-		selected := ""
-		if cfg.ExitStrategy == opt.value {
-			selected = " selected"
-		}
-		b.WriteString(`<option value="` + opt.value + `"` + selected + `>` + esc(opt.label) + `</option>`)
+	b.WriteString(`<div id="exits"></div><div class="card"><h2>出口代理（` +
+		strconv.Itoa(len(cfg.Exits)) + `）</h2>`)
+	checked := ""
+	if on {
+		checked = " checked"
 	}
-	b.WriteString(`</select></label>
-<label>pinned 指定出口
-<select name="EXIT_PINNED_ID"><option value="">（未指定）</option>`)
-	for _, e := range cfg.Exits {
-		selected := ""
-		if cfg.ExitPinnedID == e.ID {
-			selected = " selected"
-		}
-		b.WriteString(`<option value="` + esc(e.ID) + `"` + selected + `>` +
-			esc(e.ID+" "+e.Note) + `</option>`)
+	b.WriteString(`<form method="post" action="/exits/proxy" class="proxy-switch">
+<label class="switch"><input type="checkbox" name="proxy_enabled"` + checked +
+		` onchange="this.form.submit()"><span class="track"></span><span>使用代理</span></label>
+<span class="muted">` + map[bool]string{
+		true:  "直连优先，失败自动切代理",
+		false: "已关闭，全部直连（出口配置保留）",
+	}[on] + `</span></form>`)
+	offClass := ""
+	if !on {
+		offClass = ` class="exits-off"`
 	}
-	b.WriteString(`</select></label>
-<label>自动健康检测间隔（秒，0=关）<input name="EXIT_HEALTH_INTERVAL" type="number" value="` +
-		strconv.Itoa(cfg.ExitHealthInterval) + `"></label>
-<label>健康检测超时（秒）<input name="EXIT_HEALTH_TIMEOUT" type="number" value="` +
-		strconv.Itoa(cfg.ExitHealthTimeout) + `"></label>
-<label>出口 IP 查询接口<input name="EXIT_IP_CHECK_URL" value="` + esc(cfg.ExitIPCheckURL) + `"></label>
-<label>健康检测 LET 地址<input name="EXIT_LET_CHECK_URL" value="` + esc(cfg.ExitLETCheckURL) + `"></label>
-</div><div class="actions">
-<button class="primary" type="submit">保存策略</button>
-</div></form>
-<form method="post" action="/exits/test" class="inline">
-<button type="submit">一键测试全部出口</button>
-</form>
-<p class="muted">健康检测经代理查询出口 IP 与延迟，并请求 LET 首页判断能否打开；
-失效出口在轮换时自动跳过（pinned 除外）。AI / TG 的出口方式分别在「AI 设置」「Telegram」页配置。</p>
-</div>`)
-
-	// 出口表格
-	b.WriteString(`<div class="card"><h2>出口列表（` + strconv.Itoa(len(cfg.Exits)) + `）</h2>`)
+	b.WriteString(`<div` + offClass + `>`)
 	if len(cfg.Exits) == 0 {
 		b.WriteString(`<p class="muted">暂无出口，抓取将直连。可在下方添加，或用环境变量 EXIT_PROXIES 设置默认出口。</p>`)
 	} else {
@@ -705,18 +677,19 @@ func exitsSectionHTML(cfg *Config) string {
 		for _, e := range cfg.Exits {
 			b.WriteString(exitRowHTML(e, state.HealthOf(e.ID)))
 		}
-		b.WriteString(`</table></div>`)
+		b.WriteString(`</table></div>
+<div class="actions"><form method="post" action="/exits/test" class="inline">
+<button type="submit">一键测试全部出口</button></form></div>`)
 	}
-	b.WriteString(`</div>`)
-
-	// 新增出口
-	b.WriteString(`<div class="card"><h2>新增出口</h2>
-<form method="post" action="/exits/add"><div class="form-grid">
-<label>代理 URL（http/https/socks5/socks5h，可带账号密码）
+	b.WriteString(`</div>
+<div class="actions"><button type="button" id="add-exit-btn"
+onclick="var f=document.getElementById('add-exit-form');var open=f.style.display!=='none';f.style.display=open?'none':'block';this.textContent=open?'添加出口':'收起'">添加出口</button></div>
+<form method="post" action="/exits/add" id="add-exit-form" style="display:none"><div class="form-grid">
+<label>名称/备注<input name="note" placeholder="如 香港节点"></label>
+<label>代理地址（http/https/socks5/socks5h，可带账号密码）
 <input name="url" placeholder="socks5://user:pass@host:1080" required></label>
-<label>备注<input name="note" placeholder="如 香港节点"></label>
 <label class="check"><input type="checkbox" name="enabled" checked><span>启用</span></label>
-</div><div class="actions"><button class="primary" type="submit">添加出口</button></div>
+</div><div class="actions"><button class="primary" type="submit">添加</button></div>
 </form></div>`)
 	return b.String()
 }
@@ -919,29 +892,16 @@ func handleExitTest(w http.ResponseWriter, r *http.Request) {
 	redirectMsg(w, r, "/settings/scan#exits", "全部出口检测完成")
 }
 
-func handleStrategySave(w http.ResponseWriter, r *http.Request) {
+// handleProxyToggle 保存「使用代理」开关到 config.json 的 proxy_enabled。
+func handleProxyToggle(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
-	updates := map[string]any{
-		"EXIT_STRATEGY":  r.FormValue("EXIT_STRATEGY"),
-		"EXIT_PINNED_ID": r.FormValue("EXIT_PINNED_ID"),
-	}
-	if n, err := strconv.Atoi(r.FormValue("EXIT_HEALTH_INTERVAL")); err == nil {
-		updates["EXIT_HEALTH_INTERVAL"] = n
-	}
-	if n, err := strconv.Atoi(r.FormValue("EXIT_HEALTH_TIMEOUT")); err == nil {
-		updates["EXIT_HEALTH_TIMEOUT"] = n
-	}
-	if v := strings.TrimSpace(r.FormValue("EXIT_IP_CHECK_URL")); v != "" {
-		updates["EXIT_IP_CHECK_URL"] = v
-	}
-	if v := strings.TrimSpace(r.FormValue("EXIT_LET_CHECK_URL")); v != "" {
-		updates["EXIT_LET_CHECK_URL"] = v
-	}
-	if err := SaveConfigUpdates(updates); err != nil {
+	on := r.FormValue("proxy_enabled") != ""
+	if err := SaveConfigUpdates(map[string]any{"proxy_enabled": on}); err != nil {
 		redirectMsg(w, r, "/settings/scan#exits", "保存失败: "+err.Error())
 		return
 	}
-	redirectMsg(w, r, "/settings/scan#exits", "策略已保存")
+	redirectMsg(w, r, "/settings/scan#exits",
+		map[bool]string{true: "代理已开启", false: "代理已关闭，全部直连"}[on])
 }
 
 // --- 页面骨架 ---
@@ -1099,6 +1059,15 @@ form.inline{display:inline-block;margin-right:6px}
 .save-bar{display:flex;align-items:center;gap:18px}
 .save-bar p{margin:0}
 .flash{background:#182130;border:1px solid #2a3a4f;border-left:3px solid #54708f;padding:10px 14px;border-radius:6px;margin:0 0 16px}
+h3{font-size:13px;margin:18px 0 4px;font-weight:600;color:#dde7f2}
+.proxy-switch{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px}
+.switch{display:flex;align-items:center;gap:10px;margin:0;cursor:pointer;color:#e4edf7;font-size:14px}
+.switch input{display:none}
+.switch .track{width:44px;height:24px;border-radius:12px;background:#2a3a4f;position:relative;transition:background .15s;flex:none}
+.switch .track::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#93a5ba;transition:left .15s,background .15s}
+.switch input:checked + .track{background:#2c5c40}
+.switch input:checked + .track::after{left:23px;background:#3fb96b}
+.exits-off{opacity:.45}
 details summary{cursor:pointer;color:#7f8ea3;font-size:12px;padding:2px 0}
 /* 运行日志 */
 .log-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:12px}

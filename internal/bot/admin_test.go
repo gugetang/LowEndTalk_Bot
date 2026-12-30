@@ -65,10 +65,16 @@ func TestAdminLoginAndExitsFlow(t *testing.T) {
 	}
 	rec = authed("GET", "/settings/scan", nil)
 	body := rec.Body.String()
-	if rec.Code != http.StatusOK || !strings.Contains(body, "出口策略") ||
-		!strings.Contains(body, "出口列表") || !strings.Contains(body, "新增出口") ||
+	if rec.Code != http.StatusOK || !strings.Contains(body, "使用代理") ||
+		!strings.Contains(body, "出口代理") || !strings.Contains(body, "添加出口") ||
 		!strings.Contains(body, `id="exits"`) {
-		t.Fatalf("扫描设置应含出口管理分区: %d", rec.Code)
+		t.Fatalf("扫描设置应含出口代理分区: %d", rec.Code)
+	}
+	for _, hidden := range []string{"出口策略", "direct_first", "pinned 指定出口",
+		"自动健康检测间隔", "健康检测超时", "出口 IP 查询接口", "健康检测 LET 地址"} {
+		if strings.Contains(body, hidden) {
+			t.Fatalf("扫描设置不应显示 %s", hidden)
+		}
 	}
 	if strings.Contains(body, `href="/exits"`) {
 		t.Fatal("导航不应再有出口管理项")
@@ -84,6 +90,23 @@ func TestAdminLoginAndExitsFlow(t *testing.T) {
 	cfg := LoadConfig()
 	if len(cfg.Exits) != 1 || cfg.Exits[0].Note != "香港" || !cfg.Exits[0].Enabled {
 		t.Fatalf("出口未持久化: %+v", cfg.Exits)
+	}
+
+	// 代理开关：有启用出口默认开，关后持久化 proxy_enabled 且出口保留
+	if !LoadConfig().ProxyOn() {
+		t.Fatal("有启用出口时代理应默认开")
+	}
+	authed("POST", "/exits/proxy", url.Values{})
+	if cfg := LoadConfig(); cfg.ProxyOn() || len(cfg.Exits) != 1 {
+		t.Fatalf("关代理后应直连且保留出口: on=%v exits=%+v", cfg.ProxyOn(), cfg.Exits)
+	}
+	rec = authed("GET", "/settings/scan", nil)
+	if !strings.Contains(rec.Body.String(), "exits-off") {
+		t.Fatal("代理关时出口列表应置灰")
+	}
+	authed("POST", "/exits/proxy", url.Values{"proxy_enabled": {"on"}})
+	if !LoadConfig().ProxyOn() {
+		t.Fatal("开代理后应持久化为开")
 	}
 
 	// 非法代理 URL 被拒绝

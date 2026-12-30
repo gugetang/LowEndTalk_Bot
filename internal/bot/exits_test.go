@@ -101,7 +101,6 @@ func testState(t *testing.T) *State {
 func TestFetchDirectFirstSwitchesOnBlocked(t *testing.T) {
 	state := testState(t)
 	cfg := defaultConfig()
-	cfg.ExitStrategy = "direct_first"
 	cfg.Exits = []Exit{
 		{ID: "exit-1", URL: "socks5://a.test:1080", Enabled: true},
 		{ID: "exit-2", URL: "http://b.test:8080", Enabled: true},
@@ -146,47 +145,56 @@ func TestFetchAllBlocked(t *testing.T) {
 	}
 }
 
-func TestRoundRobinRotationAndUnhealthySkip(t *testing.T) {
+func TestProxyRotationAndUnhealthySkip(t *testing.T) {
 	state := testState(t)
 	cfg := defaultConfig()
-	cfg.ExitStrategy = "round_robin"
 	cfg.Exits = []Exit{
 		{ID: "exit-1", URL: "socks5://a.test:1080", Enabled: true},
 		{ID: "exit-2", URL: "socks5://b.test:1080", Enabled: true},
 		{ID: "exit-3", URL: "socks5://c.test:1080", Enabled: false}, // 禁用
 	}
 	em := &ExitManager{Cfg: cfg, State: state}
+	// 直连优先，代理间轮换起始位置
 	first := em.Candidates()
 	second := em.Candidates()
-	if first[0].Exit.ID != "exit-1" || second[0].Exit.ID != "exit-2" {
-		t.Errorf("轮询顺序错误: %s -> %s", first[0].Exit.ID, second[0].Exit.ID)
+	if first[0].ProxyURL != "" || first[1].Exit.ID != "exit-1" || second[1].Exit.ID != "exit-2" {
+		t.Errorf("候选顺序错误: %+v -> %+v", first, second)
 	}
-	if len(first) != 2 {
+	if len(first) != 3 {
 		t.Errorf("禁用出口不应出现，候选数 %d", len(first))
 	}
 	// 标记 exit-1 失效后应被跳过
 	state.SetHealth("exit-1", &HealthResult{OK: false, Error: "down"})
 	cands := em.Candidates()
-	if len(cands) != 1 || cands[0].Exit.ID != "exit-2" {
+	if len(cands) != 2 || cands[1].Exit.ID != "exit-2" {
 		t.Errorf("失效出口应跳过，得到 %+v", cands)
 	}
 }
 
-func TestPinnedUsesDisabledUnhealthyExit(t *testing.T) {
+func TestProxyOffDirectOnly(t *testing.T) {
 	state := testState(t)
 	cfg := defaultConfig()
-	cfg.ExitStrategy = "pinned"
-	cfg.ExitPinnedID = "exit-1"
-	cfg.Exits = []Exit{{ID: "exit-1", URL: "socks5://a.test:1080", Enabled: false}}
-	state.SetHealth("exit-1", &HealthResult{OK: false})
+	off := false
+	cfg.ProxyEnabled = &off
+	cfg.Exits = []Exit{{ID: "exit-1", URL: "socks5://a.test:1080", Enabled: true}}
 	em := &ExitManager{Cfg: cfg, State: state}
-	cands := em.Candidates()
-	if len(cands) != 1 || cands[0].Exit.ID != "exit-1" {
-		t.Errorf("pinned 应使用指定出口（即使禁用/失效），得到 %+v", cands)
+	if cands := em.Candidates(); len(cands) != 1 || cands[0].ProxyURL != "" {
+		t.Errorf("代理关时应全部直连，得到 %+v", cands)
 	}
-	cfg.ExitPinnedID = "missing"
-	if cands := em.Candidates(); len(cands) != 0 {
-		t.Errorf("pinned 出口不存在时应无候选，得到 %+v", cands)
+	if c := em.ProxyCandidates("pinned", "exit-1"); len(c) != 1 || c[0].ProxyURL != "" {
+		t.Errorf("代理关时 pinned 也应直连: %+v", c)
+	}
+	if c := em.ProxyCandidates("follow", ""); len(c) != 1 || c[0].ProxyURL != "" {
+		t.Errorf("代理关时 follow 应直连: %+v", c)
+	}
+	// 未设置开关：有启用出口默认开，无出口默认关
+	cfg.ProxyEnabled = nil
+	if !cfg.ProxyOn() {
+		t.Error("有启用出口时代理应默认开")
+	}
+	cfg.Exits = nil
+	if cfg.ProxyOn() {
+		t.Error("无出口时代理应默认关")
 	}
 }
 
@@ -202,7 +210,7 @@ func TestProxyCandidatesModes(t *testing.T) {
 		t.Errorf("pinned 模式应使用指定出口: %+v", c)
 	}
 	if c := em.ProxyCandidates("follow", ""); len(c) != 2 {
-		t.Errorf("follow 模式应跟随策略（直连+出口）: %+v", c)
+		t.Errorf("follow 模式应跟随扫描出口（直连+出口）: %+v", c)
 	}
 }
 
