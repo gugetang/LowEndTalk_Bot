@@ -227,6 +227,27 @@ func TestDashboardStackedLayout(t *testing.T) {
 	}
 }
 
+func TestStatCardsLayout(t *testing.T) {
+	for _, want := range []string{
+		".stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))",
+		".stat-value{font-size:36px",
+		".stat-icon.blue{",
+		".scan-bar span{",
+		".stat-sub{color:var(--muted2);font-size:12px;margin-top:auto",
+		".stats{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}",
+	} {
+		if !strings.Contains(adminCSS, want) {
+			t.Fatalf("统计卡样式缺少 %q", want)
+		}
+	}
+	html := statCard("今日推送", "3", "条", "最近推送 12-30 18:00", "dot-ok")
+	for _, want := range []string{"stat-icon blue", "stat-label", "dot dot-ok", "stat-value\">3", "stat-unit\">条", "stat-sub\">最近推送"} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("统计卡 HTML 缺少 %q: %s", want, html)
+		}
+	}
+}
+
 func TestLogsPageOnlyRuntimeLog(t *testing.T) {
 	t.Setenv("DATA_DIR", t.TempDir())
 	t.Setenv("ADMIN_USERNAME", "admin")

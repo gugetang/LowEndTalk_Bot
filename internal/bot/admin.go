@@ -177,24 +177,44 @@ func handleDashboard(w http.ResponseWriter, r *http.Request) {
 
 	today := time.Now().Format("2006-01-02")
 	todayPushed := 0
+	week := make([]int, 7)
 	for _, h := range history {
-		if t, err := time.Parse(time.RFC3339, h.At); err == nil && t.Local().Format("2006-01-02") == today {
-			todayPushed++
+		if t, err := time.Parse(time.RFC3339, h.At); err == nil {
+			if t.Local().Format("2006-01-02") == today {
+				todayPushed++
+			}
+			if d := int(time.Since(t.Local().Truncate(24*time.Hour)).Hours() / 24); d >= 0 && d < 7 {
+				week[6-d]++
+			}
 		}
 	}
 	enabled, healthy := 0, 0
+	var exitIP string
+	var exitLatency int64
 	for _, e := range cfg.Exits {
 		if e.Enabled {
 			enabled++
 			if h := state.HealthOf(e.ID); h != nil && h.OK {
 				healthy++
+				if exitIP == "" {
+					exitIP, exitLatency = h.IP, h.LatencyMS
+				}
 			}
 		}
 	}
-	exitDot, exitText := "dot-idle", "未配置出口，直连抓取"
+	exitDot, exitValue, exitUnit := "dot-idle", "直连", ""
+	exitSub := "未配置出口"
 	if len(cfg.Exits) > 0 {
-		exitText = fmt.Sprintf("正常 %d / 启用 %d / 共 %d", healthy, enabled, len(cfg.Exits))
+		exitValue = fmt.Sprintf("%d/%d", healthy, enabled)
+		exitUnit = "正常"
+		exitSub = fmt.Sprintf("%s · 共 %d 条出口",
+			map[bool]string{true: "代理已开启", false: "代理已关闭"}[cfg.ProxyOn()], len(cfg.Exits))
+		if exitIP != "" {
+			exitSub = fmt.Sprintf("出口 %s · %dms", exitIP, exitLatency)
+		}
 		switch {
+		case !cfg.ProxyOn():
+			exitDot = "dot-idle"
 		case enabled > 0 && healthy == enabled:
 			exitDot = "dot-ok"
 		case healthy > 0:
@@ -210,18 +230,38 @@ func handleDashboard(w http.ResponseWriter, r *http.Request) {
 	case "blocked":
 		engDot = "dot-bad"
 	}
+	recentSub := "今日暂无推送"
+	if len(history) > 0 {
+		recentSub = "最近推送 " + orDash(shortTime(history[0].At))
+	}
+	nextValue, nextUnit, nextSub := nextScanText(eng.NextScanAt, cfg)
+	scanPct := 0
+	if t, err := time.Parse(time.RFC3339, eng.NextScanAt); err == nil && cfg.ScanIntervalMax > 0 {
+		remain := time.Until(t).Seconds()
+		scanPct = int(100 - remain/float64(cfg.ScanIntervalMax)*100)
+		if scanPct < 4 {
+			scanPct = 4
+		}
+		if scanPct > 100 {
+			scanPct = 100
+		}
+	}
 
 	var b strings.Builder
 	b.WriteString(flashHTML(r))
 	b.WriteString(`<div class="stats">`)
-	b.WriteString(statCard("今日推送", strconv.Itoa(todayPushed), "条新帖线报", ""))
-	b.WriteString(statCard("累计已推送", strconv.Itoa(eng.TotalPushed), "去重库内帖子", ""))
-	b.WriteString(statCard("出口状态", exitText, map[bool]string{true: "代理已开启", false: "代理已关闭，直连"}[cfg.ProxyOn()], exitDot))
-	b.WriteString(statCard("下次扫描", orDash(shortTime(eng.NextScanAt)),
-		fmt.Sprintf("间隔 %d–%d 秒", cfg.ScanIntervalMin, cfg.ScanIntervalMax), engDot))
+	b.WriteString(statCardIcon("今日推送", strconv.Itoa(todayPushed), "条", recentSub, "", "blue", iconSend, sparklineSVG(week)))
+	b.WriteString(statCardIcon("累计已推送", strconv.Itoa(eng.TotalPushed), "条", "去重库内帖子", "", "purple", iconLayers, barsSVG(week)))
+	b.WriteString(statCardIcon("出口代理", exitValue, exitUnit, exitSub, exitDot, "green", iconGlobe, ""))
+	b.WriteString(statCardIcon("下次扫描", nextValue, nextUnit, nextSub, engDot, "amber", iconClock,
+		fmt.Sprintf(`<div class="scan-bar"><span style="width:%d%%"></span></div>`, scanPct)))
 	b.WriteString(`</div>`)
 
-	b.WriteString(`<div class="dashboard-stack"><div class="card"><h2>Engine 状态</h2><table class="kv">`)
+	engPill := map[string]string{"running": "运行中", "sleeping": "等待扫描", "blocked": "被拦截"}[eng.Status]
+	if engPill == "" {
+		engPill = orDash(eng.Status)
+	}
+	b.WriteString(`<div class="dashboard-stack"><div class="card"><div class="card-head"><span class="head-icon blue">` + iconChip + `</span><h2>Engine 状态</h2><span class="pill"><span class="dot ` + engDot + `"></span>` + esc(engPill) + `</span></div><table class="kv">`)
 	rows := [][2]string{
 		{"状态", eng.Status},
 		{"上次扫描", shortTime(eng.LastScanAt)},
@@ -236,20 +276,93 @@ func handleDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	b.WriteString(`</table></div>`)
 
-	b.WriteString(`<div class="card"><h2>最近推送</h2>`)
+	b.WriteString(`<div class="card"><div class="card-head"><span class="head-icon blue">` + iconClock + `</span><h2>最近推送</h2><span class="muted small">最近 10 条推送记录</span></div>`)
 	b.WriteString(historyListHTML(history, 10))
 	b.WriteString(`</div></div>`)
 	renderPage(w, "仪表盘", "dashboard", b.String())
 }
 
-func statCard(label, value, sub, dot string) string {
+func statCard(label, value, unit, sub, dot string) string {
+	return statCardIcon(label, value, unit, sub, dot, "blue", iconSend, "")
+}
+
+const (
+	iconSend   = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4Z"/></svg>`
+	iconLayers = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>`
+	iconGlobe  = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z"/></svg>`
+	iconClock  = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>`
+	iconChip   = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="10" y="10" width="4" height="4"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>`
+)
+
+func statCardIcon(label, value, unit, sub, dot, color, icon, deco string) string {
 	dotHTML := ""
 	if dot != "" {
 		dotHTML = `<span class="dot ` + dot + `"></span>`
 	}
-	return `<div class="stat"><div class="stat-label">` + dotHTML + esc(label) +
-		`</div><div class="stat-value">` + esc(value) + `</div><div class="stat-sub">` +
-		esc(sub) + `</div></div>`
+	unitHTML := ""
+	if unit != "" {
+		unitHTML = `<span class="stat-unit">` + esc(unit) + `</span>`
+	}
+	return `<div class="stat"><div class="stat-top"><span class="stat-icon ` + color + `">` + icon +
+		`</span><span class="stat-label">` + esc(label) + `</span>` + dotHTML +
+		`</div><div class="stat-value">` + esc(value) + unitHTML + `</div>` + deco +
+		`<div class="stat-sub">` + esc(sub) + `</div></div>`
+}
+
+// sparklineSVG 近7天推送折线（真实数据，全零时画平线）。
+func sparklineSVG(week []int) string {
+	max := 1
+	for _, v := range week {
+		if v > max {
+			max = v
+		}
+	}
+	var pts []string
+	for i, v := range week {
+		pts = append(pts, fmt.Sprintf("%d,%d", i*16, 30-v*26/max))
+	}
+	return `<svg class="stat-deco" viewBox="0 0 96 32" preserveAspectRatio="none"><polyline points="` +
+		strings.Join(pts, " ") + `" fill="none" stroke="#3b8bff" stroke-width="2"/></svg>`
+}
+
+// barsSVG 近7天推送柱状（真实数据）。
+func barsSVG(week []int) string {
+	max := 1
+	for _, v := range week {
+		if v > max {
+			max = v
+		}
+	}
+	var b strings.Builder
+	b.WriteString(`<svg class="stat-deco" viewBox="0 0 96 32">`)
+	for i, v := range week {
+		h := 2 + v*28/max
+		fmt.Fprintf(&b, `<rect x="%d" y="%d" width="8" height="%d" rx="1.5" fill="#7c6cf0" opacity="%.2f"/>`,
+			i*14, 32-h, h, 0.45+0.55*float64(i)/6)
+	}
+	b.WriteString(`</svg>`)
+	return b.String()
+}
+
+// nextScanText 把下次扫描时间转成倒计时大字 + 具体时间副信息。
+func nextScanText(next string, cfg *Config) (value, unit, sub string) {
+	interval := fmt.Sprintf("间隔 %d–%d 秒", cfg.ScanIntervalMin, cfg.ScanIntervalMax)
+	t, err := time.Parse(time.RFC3339, next)
+	if err != nil {
+		return "—", "", interval
+	}
+	d := time.Until(t)
+	switch {
+	case d <= 0:
+		value, unit = "即将", "扫描"
+	case d < time.Minute:
+		value, unit = strconv.Itoa(int(d.Seconds())+1), "秒后"
+	case d < time.Hour:
+		value, unit = strconv.Itoa(int(d.Minutes())+1), "分钟后"
+	default:
+		value, unit = t.Local().Format("15:04"), ""
+	}
+	return value, unit, t.Local().Format("01-02 15:04:05") + " · " + interval
 }
 
 func historyListHTML(history []HistoryRecord, limit int) string {
@@ -995,9 +1108,10 @@ func renderLogin(w http.ResponseWriter, body string) {
 
 // 冷灰蓝单色主题：深灰蓝背景、几乎无彩色，仅状态点用绿/红。
 const adminCSS = `
-:root{--bg:#0f141b;--panel:#151c26;--sidebar:#121922;--border:#223041;--border-soft:#1b2534;--text:#ccd7e4;--text-strong:#e4edf7;--text-head:#dde7f2;--muted:#7f8ea3;--muted2:#66788e;--faint:#5b6b7f;--link:#a9c2dc;--label:#a9bccd;--nav:#93a5ba;--hover:#182130;--active:#1a2534;--accent:#7e9cbd;--input-border:#2a3a4f;--focus:#54708f;--btn:#1a2330;--btn-hover:#212e40;--primary:#2c4258;--primary-border:#3a5878;--primary-hover:#35506b;--primary-text:#eaf2fa;--code-bg:#1a2330;--code:#9db4cc;--log-bg:#0b0f15;--log-text:#b8c7da;--err:#d98a86;--switch-track:#2a3a4f;--switch-knob:#93a5ba}
+:root{--bg:#060d1a;--panel:#0c1829;--sidebar:#081222;--border:#1c3350;--border-soft:#14263d;--text:#ccd7e4;--text-strong:#e4edf7;--text-head:#dde7f2;--muted:#7f8ea3;--muted2:#66788e;--faint:#5b6b7f;--link:#a9c2dc;--label:#a9bccd;--nav:#93a5ba;--hover:#10203a;--active:#12315e;--accent:#3b8bff;--input-border:#2a3a4f;--focus:#54708f;--btn:#1a2330;--btn-hover:#212e40;--primary:#2c4258;--primary-border:#3a5878;--primary-hover:#35506b;--primary-text:#eaf2fa;--code-bg:#1a2330;--code:#9db4cc;--log-bg:#0b0f15;--log-text:#b8c7da;--err:#d98a86;--switch-track:#2a3a4f;--switch-knob:#93a5ba}
 html[data-theme="light"]{--bg:#f4f6f9;--panel:#ffffff;--sidebar:#eef1f6;--border:#d5dde8;--border-soft:#e3e9f1;--text:#33475e;--text-strong:#16283c;--text-head:#1d3249;--muted:#63758c;--muted2:#75879c;--faint:#93a5ba;--link:#3d6390;--label:#46596e;--nav:#52677e;--hover:#e2e9f2;--active:#d9e4f0;--accent:#54708f;--input-border:#bfcddd;--focus:#54708f;--btn:#e8edf4;--btn-hover:#dbe4ef;--primary:#35506b;--primary-border:#2c4258;--primary-hover:#2c4258;--primary-text:#ffffff;--code-bg:#e8edf4;--code:#3d6390;--log-bg:#f7f9fc;--log-text:#33475e;--err:#b13a35;--switch-track:#bfcddd;--switch-knob:#ffffff}
 *{box-sizing:border-box}
+html,body{overflow-x:hidden}
 body{font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);margin:0;font-size:14px}
 a{color:var(--link);text-decoration:none}
 a:hover{text-decoration:underline}
@@ -1014,7 +1128,7 @@ h2{font-size:15px;margin:0 0 14px;font-weight:600;color:var(--text-head)}
 .sidebar nav{display:flex;flex-direction:column;gap:2px;padding:0 10px}
 .sidebar nav a{color:var(--nav);padding:9px 12px;border-radius:6px;border-left:2px solid transparent}
 .sidebar nav a:hover{background:var(--hover);text-decoration:none;color:var(--text)}
-.sidebar nav a.active{background:var(--active);color:var(--text-strong);border-left-color:var(--accent)}
+.sidebar nav a.active{background:linear-gradient(90deg,var(--active),transparent);color:var(--text-strong);border-left-color:var(--accent)}
 .sidebar .logout{margin:auto 20px 0}
 .sidebar .logout button{width:100%}
 .project-footer{color:var(--faint);font-size:12px;margin-top:28px;padding-top:14px;border-top:1px solid var(--border-soft)}
@@ -1030,18 +1144,37 @@ h2{font-size:15px;margin:0 0 14px;font-weight:600;color:var(--text-head)}
 .scrim{display:none}
 main{margin-left:208px;padding:26px 30px 48px;max-width:1180px}
 /* 卡片与统计 */
-.card{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:18px 20px;margin-bottom:16px}
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:16px}
-.stat{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:14px 16px}
-.stat-label{color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px}
-.stat-value{font-size:20px;font-weight:600;color:var(--text-strong);margin:6px 0 2px;word-break:break-all}
-.stat-sub{color:var(--muted2);font-size:12px}
+.card{background:linear-gradient(160deg,var(--panel),var(--bg));border:1px solid var(--border);border-radius:12px;padding:18px 20px;margin-bottom:16px}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:16px;align-items:stretch}
+.stat{background:linear-gradient(160deg,var(--panel),var(--bg));border:1px solid var(--border);border-radius:12px;padding:16px 18px;display:flex;flex-direction:column;min-height:148px}
+.stat-top{display:flex;align-items:center;gap:10px}
+.stat-icon{width:38px;height:38px;border-radius:10px;display:flex;align-items:center;justify-content:center;color:#fff;flex:none}
+.stat-icon svg{width:20px;height:20px}
+.stat-icon.blue{background:linear-gradient(145deg,#2f7bff,#1553c9)}
+.stat-icon.purple{background:linear-gradient(145deg,#8b7cf0,#5a4bd1)}
+.stat-icon.green{background:linear-gradient(145deg,#1fae6b,#0d7a4a)}
+.stat-icon.amber{background:linear-gradient(145deg,#d99a2b,#a86e12)}
+.stat-top .dot{margin-left:auto;margin-right:0}
+.stat-deco{width:100%;height:30px;margin-top:2px}
+.scan-bar{height:6px;border-radius:3px;background:var(--border-soft);margin:12px 0 2px;overflow:hidden}
+.scan-bar span{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,#2f7bff,#35c4ff)}
+.card-head{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.card-head h2{margin:0}
+.head-icon{width:32px;height:32px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#fff;background:linear-gradient(145deg,#2f7bff,#1553c9);flex:none}
+.head-icon svg{width:18px;height:18px}
+.pill{margin-left:auto;display:inline-flex;align-items:center;gap:2px;font-size:12px;color:#3fd68a;background:rgba(31,174,107,.14);border:1px solid rgba(31,174,107,.35);padding:3px 10px;border-radius:999px}
+.stat-label{color:var(--text);font-size:14px;font-weight:600}
+.stat-label .dot{margin-right:0;flex:none}
+.stat-value{font-size:36px;line-height:1.15;font-weight:700;color:var(--text-strong);margin:10px 0 4px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stat-unit{font-size:13px;font-weight:500;color:var(--muted);margin-left:5px}
+.stat-sub{color:var(--muted2);font-size:12px;margin-top:auto;padding-top:8px;border-top:1px solid var(--border-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dashboard-stack{display:grid;grid-template-columns:1fr;gap:16px}
 .dashboard-stack .card{margin-bottom:0;width:100%}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}
 .dot-ok{background:#3fb96b}.dot-bad{background:#d9534f}.dot-idle{background:var(--faint)}
 /* 表格与列表 */
-table.kv{border-collapse:collapse;width:100%}
+table.kv{border-collapse:collapse;width:100%;table-layout:fixed}
+table.kv th{width:84px}
 table.kv th{text-align:left;padding:6px 16px 6px 0;color:var(--muted);font-weight:500;vertical-align:top;white-space:nowrap}
 table.kv td{padding:6px 0;word-break:break-all}
 .table-wrap{overflow-x:auto}
@@ -1104,7 +1237,10 @@ details summary{cursor:pointer;color:var(--muted);font-size:12px;padding:2px 0}
   body.nav-open .sidebar{transform:none}
   body.nav-open .scrim{display:block;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:25}
   main{margin-left:0;padding:68px 14px 40px}
-  .stats{grid-template-columns:1fr 1fr}
+  .stats{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+  .stat{padding:14px;min-height:132px}
+  .stat-icon{width:32px;height:32px;border-radius:9px}
+  .stat-value{font-size:27px;margin:8px 0 2px}
   .form-grid{grid-template-columns:1fr}
   label.check{padding-top:4px}
 }
