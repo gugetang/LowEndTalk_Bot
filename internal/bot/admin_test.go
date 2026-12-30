@@ -89,3 +89,23 @@ func TestAdminLoginAndExitsFlow(t *testing.T) {
 		t.Errorf("config.json 应优先于 env，AI_MODEL=%s", got)
 	}
 }
+
+func TestAIModelPresetsFieldHTML(t *testing.T) {
+	main := fieldHTML(FieldMeta{Key: "AI_MODEL", Label: "主模型", Kind: "string"})
+	for _, want := range []string{`list="ai-model-presets"`, `placeholder="gpt-5.2"`, `<datalist id="ai-model-presets">`, `<option value="gpt-5.4-mini">`, `<option value="deepseek-chat">`, `<option value="gemini-2.5-pro">`} {
+		if !strings.Contains(main, want) {
+			t.Errorf("主模型字段应包含 %s，得到 %s", want, main)
+		}
+	}
+	fb := fieldHTML(FieldMeta{Key: "AI_MODEL_FALLBACKS", Label: "备用模型", Kind: "string"})
+	if !strings.Contains(fb, `list="ai-model-presets"`) || !strings.Contains(fb, `placeholder="gpt-5.4-mini"`) {
+		t.Errorf("备用模型字段应带 datalist 和 placeholder，得到 %s", fb)
+	}
+	if strings.Contains(fb, "<datalist") {
+		t.Errorf("datalist 只应输出一次，备用字段不应重复，得到 %s", fb)
+	}
+	saved := fieldHTML(FieldMeta{Key: "AI_MODEL", Label: "主模型", Kind: "string", Value: "my-model"})
+	if !strings.Contains(saved, `value="my-model"`) || strings.Contains(saved, "placeholder=") {
+		t.Errorf("已存配置不应被 placeholder 覆盖，得到 %s", saved)
+	}
+}

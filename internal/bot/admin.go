@@ -394,9 +394,45 @@ func fieldHTML(f FieldMeta) string {
 		return `<label>` + label + `<input name="` + esc(f.Key) +
 			`" type="number" value="` + esc(f.Value) + `"></label>`
 	default:
-		return `<label>` + label + `<input name="` + esc(f.Key) +
-			`" value="` + esc(f.Value) + `"></label>`
+		extra := ""
+		if f.Key == "AI_MODEL" || f.Key == "AI_MODEL_FALLBACKS" {
+			extra = ` list="ai-model-presets"`
+			if f.Value == "" {
+				if f.Key == "AI_MODEL" {
+					extra += ` placeholder="gpt-5.2"`
+				} else {
+					extra += ` placeholder="gpt-5.4-mini"`
+				}
+			}
+		}
+		html := `<label>` + label + `<input name="` + esc(f.Key) +
+			`" value="` + esc(f.Value) + `"` + extra + `></label>`
+		if f.Key == "AI_MODEL" {
+			html += aiModelPresetsHTML()
+		}
+		return html
 	}
+}
+
+// aiModelPresets 是 AI 设置页模型输入框的下拉建议（仍可自由输入）。
+var aiModelPresets = []string{
+	"gpt-5.2", "gpt-5.4-mini", "gpt-5-mini", "gpt-5-nano",
+	"gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini", "o4-mini",
+	"deepseek-chat", "deepseek-reasoner",
+	"qwen-max", "qwen-plus",
+	"glm-4.6", "kimi-k2",
+	"claude-sonnet-4-5",
+	"gemini-2.5-flash", "gemini-2.5-pro",
+}
+
+func aiModelPresetsHTML() string {
+	var b strings.Builder
+	b.WriteString(`<datalist id="ai-model-presets">`)
+	for _, m := range aiModelPresets {
+		b.WriteString(`<option value="` + esc(m) + `">`)
+	}
+	b.WriteString(`</datalist>`)
+	return b.String()
 }
 
 func handleSettingsSave(w http.ResponseWriter, r *http.Request) {
