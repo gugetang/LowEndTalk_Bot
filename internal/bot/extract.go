@@ -18,7 +18,7 @@ var (
 	recurringRe       = regexp.MustCompile(`(?i)\brecurring\b|renews? at (?:the )?same|renewal (?:price )?same|same price (?:on )?renew`)
 	notRecurringRe    = regexp.MustCompile(`(?i)not recurring|first (?:payment|term|year) only|renewals? (?:are )?billed at (?:the )?regular`)
 
-	cpuCoresRe     = regexp.MustCompile(`(?i)(\d+)\s*(?:x\s*)?(?:vcpu|vcore|cpu\s*cores?|cores?)\b`)
+	cpuCoresRe     = regexp.MustCompile(`(?i)(\d+)\s*(?:x\s*)?(?:vcpus?|vcores?|cpu\s*cores?|cores?)\b`)
 	cpuModelRe     = regexp.MustCompile(`(?i)(?:AMD\s+)?(?:EPYC(?:\s*(?:\d{4}\w*|Milan|Genoa|Rome|Turin))?|Ryzen\s*(?:[3579]\s*)?\d{4}X?(?:3D)?|Xeon\s*(?:Gold|Silver|Platinum|Bronze)?\s*[A-Z]?\d?-?\d{4}\w*|Core\s*i[3579][-\s]?\d{4}\w*)`)
 	dedicatedCPURe = regexp.MustCompile(`(?i)dedicated\s+(?:cpu|v?cores?)|100%\s*cpu`)
 
@@ -36,6 +36,9 @@ var (
 
 	couponRe  = regexp.MustCompile(`(?i)(?:promo|coupon|discount|voucher)\s*code\s*[:\-]?\s*([A-Za-z0-9][A-Za-z0-9\-_]{2,29})`)
 	couponRe2 = regexp.MustCompile(`(?i)(?:use\s+)?code\s*[:\-]\s*([A-Z0-9][A-Z0-9\-_]{2,29})|code\s+([A-Z][A-Z0-9\-_]{3,29})\b`)
+	// "use XMS27NY70FORUM for $35 off" / "enter XMS27NY70FORUM in the Voucher Code field"
+	couponUseRe   = regexp.MustCompile(`\buse\s+([A-Z0-9][A-Za-z0-9\-_]{3,29})\s+for\b`)
+	couponEnterRe = regexp.MustCompile(`\benter\s+([A-Z0-9][A-Za-z0-9\-_]{3,29})\s+in\b`)
 
 	virtRe = regexp.MustCompile(`(?i)\b(KVM|OpenVZ|LXC|Xen|VMware|Hyper-V)\b`)
 
@@ -81,7 +84,7 @@ var knownLocations = []string{
 func extractKeywords(info *OfferInfo, title, text string) {
 	full := title + "\n" + text
 	if info.Price == "" {
-		info.Price = extractPrice(full)
+		info.Price = extractPrice(title, text)
 	}
 	if info.Coupon == "" {
 		info.Coupon = extractCoupon(full)
@@ -172,22 +175,51 @@ func chineseLocation(loc string) string {
 	return strings.Join(parts, " / ")
 }
 
-func extractPrice(text string) string {
-	price := strings.TrimSpace(priceWithPeriodRe.FindString(text))
-	if price == "" {
-		price = strings.TrimSpace(pricePlainRe.FindString(text))
+var (
+	firstYearPriceRe  = regexp.MustCompile(`(?i)first year\s*(?:is\s+|price\s*(?:is\s+)?|[:\-]\s*)?([$€£¥]\s?\d+(?:\.\d{1,2})?)`)
+	firstYearPriceRe2 = regexp.MustCompile(`(?i)([$€£¥]\s?\d+(?:\.\d{1,2})?)[^.\n]{0,40}first year`)
+)
+
+// extractPrice 价格提取：多套餐首年价优先（标题/正文 first year 价格并列标注），
+// 否则取首个带周期价格，再退到普通价格。
+func extractPrice(title, text string) string {
+	full := title + "\n" + text
+	var firstYear []string
+	seen := map[string]bool{}
+	for _, re := range []*regexp.Regexp{firstYearPriceRe, firstYearPriceRe2} {
+		for _, m := range re.FindAllStringSubmatch(full, -1) {
+			p := strings.ReplaceAll(strings.TrimSpace(m[1]), " ", "")
+			if !seen[p] {
+				seen[p] = true
+				firstYear = append(firstYear, p)
+			}
+		}
 	}
-	if price == "" {
-		return ""
+	price := ""
+	if len(firstYear) > 0 {
+		if len(firstYear) > 3 {
+			firstYear = firstYear[:3]
+		}
+		price = strings.Join(firstYear, " / ") + "（首年）"
+	} else {
+		price = strings.TrimSpace(priceWithPeriodRe.FindString(full))
+		if price == "" {
+			price = strings.TrimSpace(pricePlainRe.FindString(full))
+		}
+		if price == "" {
+			return ""
+		}
 	}
 	var notes []string
-	if m := discountRe.FindStringSubmatch(text); m != nil {
+	if m := discountRe.FindStringSubmatch(full); m != nil {
 		notes = append(notes, m[1]+"% OFF")
 	}
-	if notRecurringRe.MatchString(text) {
-		notes = append(notes, "首期优惠，续费原价")
-	} else if recurringRe.MatchString(text) {
-		notes = append(notes, "续费同价")
+	if len(firstYear) == 0 {
+		if notRecurringRe.MatchString(full) {
+			notes = append(notes, "首期优惠，续费原价")
+		} else if recurringRe.MatchString(full) {
+			notes = append(notes, "续费同价")
+		}
 	}
 	if len(notes) > 0 {
 		price += "（" + strings.Join(notes, "，") + "）"
@@ -195,15 +227,59 @@ func extractPrice(text string) string {
 	return price
 }
 
-func extractCoupon(text string) string {
-	if m := couponRe.FindStringSubmatch(text); m != nil {
-		return m[1]
+// couponBlacklist 不是优惠码的英文普通词（"Voucher Code field" 误抓 field）。
+var couponBlacklist = map[string]bool{
+	"field": true, "needed": true, "here": true, "below": true, "above": true,
+	"valid": true, "expires": true, "expiry": true, "required": true,
+	"applies": true, "apply": true, "will": true, "wont": true, "this": true,
+	"that": true, "your": true, "with": true, "from": true, "only": true,
+	"total": true, "calculator": true, "redemption": true, "checkout": true,
+	"during": true, "before": true, "after": true, "when": true, "then": true,
+}
+
+// validCoupon 优惠码须像码：含数字，或全大写字母（XMAS），或含 -/_；
+// 普通英文词（field/needed）拒绝。
+func validCoupon(code string) bool {
+	if len(code) < 3 || couponBlacklist[strings.ToLower(code)] {
+		return false
 	}
-	if m := couponRe2.FindStringSubmatch(text); m != nil {
-		if m[1] != "" {
-			return m[1]
+	hasDigit, allCaps := false, true
+	for _, r := range code {
+		if r >= '0' && r <= '9' {
+			hasDigit = true
 		}
-		return m[2]
+		if r >= 'a' && r <= 'z' {
+			allCaps = false
+		}
+	}
+	return hasDigit || allCaps || strings.ContainsAny(code, "-_")
+}
+
+func extractCoupon(text string) string {
+	type cand struct {
+		pos  int
+		code string
+	}
+	var cands []cand
+	for _, re := range []*regexp.Regexp{couponRe, couponRe2, couponUseRe, couponEnterRe} {
+		for _, loc := range re.FindAllStringSubmatchIndex(text, -1) {
+			for g := 1; g*2 < len(loc); g++ {
+				if loc[g*2] >= 0 {
+					cands = append(cands, cand{loc[0], text[loc[g*2]:loc[g*2+1]]})
+					break
+				}
+			}
+		}
+	}
+	for i := 1; i < len(cands); i++ {
+		for j := i; j > 0 && cands[j].pos < cands[j-1].pos; j-- {
+			cands[j], cands[j-1] = cands[j-1], cands[j]
+		}
+	}
+	for _, c := range cands {
+		if validCoupon(c.code) {
+			return c.code
+		}
 	}
 	return ""
 }

@@ -187,3 +187,35 @@ func TestExtractMerchantVariants(t *testing.T) {
 		t.Errorf("多地点并列错误: %s", got)
 	}
 }
+
+// Lang 2026-12-30 真实推送回归（discussion/225742 腾讯云）：
+// 优惠码误抓 field、价格误取标准月付 $4.20、CPU 缺失（2 vCPUs 复数）
+func TestFallbackInfoTencentSample(t *testing.T) {
+	post := Post{
+		Title:  "[SG/JP] Tencent Cloud VPS | New users: 2GB $10.08, 4GB $28.80 first year | $35 off $70+",
+		Author: "intldevcloudsupport",
+		URL:    "https://lowendtalk.com/discussion/225742/x",
+	}
+	detail := &Detail{Text: `First time buying Lighthouse? In Singapore and Tokyo, 2GB is $10.08 and 4GB is $28.80 for the first year. No code needed.
+Already have a box with us? You can use XMS27NY70FORUM for $35 off a new eligible annual order of $70+.
+Both come with 2 vCPUs (KVM) and a dedicated public IP.
+- 2GB RAM — 40GB SSD, 512GB outbound/month. First year $10.08 for new users. Current standard rate $4.20/month ($50.40 for 12 months). Peak 20 Mbps.
+- 4GB RAM — 60GB SSD, 1,536GB outbound/month. First year $28.80 for new users. Current standard rate $6/month.
+Open the holiday page and enter XMS27NY70FORUM in the Voucher Code field.`}
+	info := fallbackInfo(post, detail)
+	if info.Coupon != "XMS27NY70FORUM" {
+		t.Errorf("优惠码应为 XMS27NY70FORUM，得到 %s", info.Coupon)
+	}
+	if info.Price != "$10.08 / $28.80（首年）" {
+		t.Errorf("价格应为首年价并列，得到 %s", info.Price)
+	}
+	if info.CPU != "2 vCore" {
+		t.Errorf("CPU 应为 2 vCore，得到 %q", info.CPU)
+	}
+	if info.Merchant != "Tencent Cloud" || info.Location != "新加坡 / 东京" {
+		t.Errorf("商家/地点错误: %s / %s", info.Merchant, info.Location)
+	}
+	if extractCoupon("enter the code in the Voucher Code field, no code needed") != "" {
+		t.Error("普通词 field/needed 不应认作优惠码")
+	}
+}
