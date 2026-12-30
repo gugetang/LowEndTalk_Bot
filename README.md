@@ -68,6 +68,7 @@ docker compose up -d
 ```
 
 打开 `http://服务器IP:2918` 登录后台。升级：`docker compose pull && docker compose up -d`。
+数据目录 `./data` 权限由容器启动时自动处理（chown 后降权运行），宿主机上不用手动改权限。
 
 备选：仓库另有 `docker-compose.single.yml`（`.env` 文件配置版，参考 `.env.example`），
 效果相同；纯 docker 命令或 engine/admin 分开跑见该文件与 `./lowendtalk_bot --help`。
