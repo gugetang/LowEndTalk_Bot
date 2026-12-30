@@ -1,35 +1,24 @@
-# LowEndTalk_Bot 双容器：engine 扫描推送 + admin 网页后台（2918），同镜像不同 command。
-# 作者：Alilang
-# 镜像为多架构 manifest（linux/amd64、linux/arm64、linux/arm/v7），Docker 自动拉对应架构。
-# 也可用 GHCR 镜像：把 image 换成 ghcr.io/gugetang/lowendtalk_bot:latest。
-# 单容器部署见 docker-compose.single.yml。
 services:
   LowEndTalk_Bot:
-    image: gugetang/lowendtalk_bot:latest
-    build: .
+    image: ghcr.io/gugetang/lowendtalk_bot:latest
     container_name: LowEndTalk_Bot
-    command: ["engine"]
     restart: unless-stopped
-    env_file:
-      - .env
-    environment:
-      DATA_DIR: /app/data
-    volumes:
-      - ./data:/app/data
-
-  LowEndTalk_Bot_admin:
-    image: gugetang/lowendtalk_bot:latest
-    build: .
-    container_name: LowEndTalk_Bot_admin
-    command: ["admin"]
-    restart: unless-stopped
-    env_file:
-      - .env
-    environment:
-      DATA_DIR: /app/data
-      ADMIN_HOST: 0.0.0.0
-      ADMIN_PORT: "2918"
+    init: true
     ports:
       - "2918:2918"
+    environment:
+      # 管理后台账号（首次启动生效，改密码在后台或改这里后删 data/config.json）
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: "change-me"
+      # AI（OpenAI 兼容接口）
+      # AI_API_KEY: "sk-..."
+      # AI_BASE_URL: "https://api.openai.com/v1"
+      # AI_MODEL: "gpt-5.2"
+      # Telegram 推送
+      # TG_BOT_TOKEN: "123456:ABC..."
+      # TG_CHAT_ID: "@your_channel"
+      # 出口代理（可选，多个用逗号分隔；部署机 IP 被 Cloudflare 拦时填）
+      # EXIT_PROXIES: "socks5://user:pass@host:1080,http://host:8080"
+      TZ: Asia/Shanghai
     volumes:
       - ./data:/app/data
