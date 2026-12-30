@@ -287,14 +287,10 @@ func handleAPILogs(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleLogsPage(w http.ResponseWriter, r *http.Request) {
-	state := LoadState()
-	eng := state.Engine()
-	pushed, seen, failures, histCount := state.Stats()
-
 	var b strings.Builder
 	b.WriteString(flashHTML(r))
 
-	// 运行日志（最近 500 行，自动刷新）
+	// 只保留运行日志（最近 500 行，自动刷新）；统计/Engine/推送历史在仪表盘。
 	logText := strings.Join(RuntimeLogLines(), "\n")
 	if logText == "" {
 		logText = "暂无运行日志"
@@ -317,30 +313,6 @@ function refreshLogs(){
 scrollLogs();
 setInterval(function(){if(document.getElementById('log-auto').checked)refreshLogs();},5000);
 </script>`)
-	b.WriteString(`<div class="stats">`)
-	b.WriteString(statCard("已推送", strconv.Itoa(pushed), "去重库", ""))
-	b.WriteString(statCard("已跳过", strconv.Itoa(seen), "超窗口 / 非优惠等", ""))
-	b.WriteString(statCard("失败待重试", strconv.Itoa(failures), "退避重试中", ""))
-	b.WriteString(statCard("历史记录", strconv.Itoa(histCount), "最近 100 条", ""))
-	b.WriteString(`</div>`)
-
-	b.WriteString(`<div class="card"><h2>Engine</h2><table class="kv">`)
-	rows := [][2]string{
-		{"状态", eng.Status},
-		{"上次扫描", shortTime(eng.LastScanAt)},
-		{"上次结果", eng.LastResult},
-		{"下次扫描", shortTime(eng.NextScanAt)},
-		{"最近错误", eng.LastError},
-		{"状态更新", shortTime(eng.UpdatedAt)},
-	}
-	for _, row := range rows {
-		b.WriteString("<tr><th>" + esc(row[0]) + "</th><td>" + esc(orDash(row[1])) + "</td></tr>")
-	}
-	b.WriteString(`</table></div>`)
-
-	b.WriteString(`<div class="card"><h2>推送历史</h2>`)
-	b.WriteString(historyListHTML(state.History(), 0))
-	b.WriteString(`</div>`)
 	renderPage(w, "日志", "logs", b.String())
 }
 

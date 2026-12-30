@@ -205,3 +205,32 @@ func TestDashboardStackedLayout(t *testing.T) {
 		t.Fatal("仪表盘不应保留左右两栏布局")
 	}
 }
+
+func TestLogsPageOnlyRuntimeLog(t *testing.T) {
+	t.Setenv("DATA_DIR", t.TempDir())
+	t.Setenv("ADMIN_USERNAME", "admin")
+	t.Setenv("ADMIN_PASSWORD", "secret-pass")
+	handler := NewAdminHandler()
+	form := url.Values{"username": {"admin"}, "password": {"secret-pass"}}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/login", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	handler.ServeHTTP(rec, req)
+	cookies := rec.Result().Cookies()
+	if len(cookies) == 0 {
+		t.Fatal("登录应下发 session cookie")
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest("GET", "/logs", nil)
+	req.AddCookie(cookies[0])
+	handler.ServeHTTP(rec, req)
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, "运行日志") || !strings.Contains(body, "自动刷新") {
+		t.Fatalf("日志页应只含运行日志，code=%d", rec.Code)
+	}
+	for _, banned := range []string{"推送历史", "历史记录", "失败待重试", "Engine</h2>", "日志级别", "LOG_LEVEL"} {
+		if strings.Contains(body, banned) {
+			t.Fatalf("日志页不应包含 %q", banned)
+		}
+	}
+}
