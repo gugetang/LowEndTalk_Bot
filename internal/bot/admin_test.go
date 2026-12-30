@@ -90,22 +90,35 @@ func TestAdminLoginAndExitsFlow(t *testing.T) {
 	}
 }
 
-func TestAIModelPresetsFieldHTML(t *testing.T) {
+func TestAIPresetSelectFieldHTML(t *testing.T) {
+	// 接口地址：真 select + 全部预设 + 自定义，同步脚本只输出一次
+	base := fieldHTML(FieldMeta{Key: "AI_BASE_URL", Label: "接口地址", Kind: "string", Value: "https://api.openai.com/v1"})
+	for _, want := range []string{`<select id="sel-AI_BASE_URL"`, `<option value="https://api.openai.com/v1" selected>`, `<option value="https://openrouter.ai/api/v1">`, `<option value="https://api.groq.com/openai/v1">`, `<option value="__custom__">自定义…</option>`, `<input name="AI_BASE_URL"`, `function presetSync`} {
+		if !strings.Contains(base, want) {
+			t.Errorf("接口地址字段应包含 %s，得到 %s", want, base)
+		}
+	}
+	if strings.Contains(base, "<datalist") {
+		t.Errorf("不应再用 datalist，得到 %s", base)
+	}
+	// 主模型未设置：选中「未设置」，input 隐藏
 	main := fieldHTML(FieldMeta{Key: "AI_MODEL", Label: "主模型", Kind: "string"})
-	for _, want := range []string{`list="ai-model-presets"`, `placeholder="gpt-5.2"`, `<datalist id="ai-model-presets">`, `<option value="gpt-5.4-mini">`, `<option value="deepseek-chat">`, `<option value="gemini-2.5-pro">`} {
+	for _, want := range []string{`<select id="sel-AI_MODEL"`, `<option value="" selected>`, `<option value="gpt-5.2">`, `<option value="deepseek-chat">`, `<option value="gemini-2.5-pro">`, `placeholder="gpt-5.2"`, `style="display:none"`} {
 		if !strings.Contains(main, want) {
 			t.Errorf("主模型字段应包含 %s，得到 %s", want, main)
 		}
 	}
-	fb := fieldHTML(FieldMeta{Key: "AI_MODEL_FALLBACKS", Label: "备用模型", Kind: "string"})
-	if !strings.Contains(fb, `list="ai-model-presets"`) || !strings.Contains(fb, `placeholder="gpt-5.4-mini"`) {
-		t.Errorf("备用模型字段应带 datalist 和 placeholder，得到 %s", fb)
+	if strings.Contains(main, "function presetSync") {
+		t.Errorf("同步脚本只应输出一次，得到 %s", main)
 	}
-	if strings.Contains(fb, "<datalist") {
-		t.Errorf("datalist 只应输出一次，备用字段不应重复，得到 %s", fb)
+	// 备用模型已存预设值：选中该预设
+	fb := fieldHTML(FieldMeta{Key: "AI_MODEL_FALLBACKS", Label: "备用模型", Kind: "string", Value: "gpt-5.4-mini"})
+	if !strings.Contains(fb, `<option value="gpt-5.4-mini" selected>`) || !strings.Contains(fb, `placeholder="gpt-5.4-mini"`) {
+		t.Errorf("备用模型应选中已存预设，得到 %s", fb)
 	}
+	// 已存值不在预设里：自动选中自定义并回填、input 可见
 	saved := fieldHTML(FieldMeta{Key: "AI_MODEL", Label: "主模型", Kind: "string", Value: "my-model"})
-	if !strings.Contains(saved, `value="my-model"`) || strings.Contains(saved, "placeholder=") {
-		t.Errorf("已存配置不应被 placeholder 覆盖，得到 %s", saved)
+	if !strings.Contains(saved, `<option value="__custom__" selected>`) || !strings.Contains(saved, `value="my-model"`) || strings.Contains(saved, `style="display:none"`) {
+		t.Errorf("自定义已存值应选中自定义并回填可见，得到 %s", saved)
 	}
 }

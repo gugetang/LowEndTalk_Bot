@@ -394,33 +394,67 @@ func fieldHTML(f FieldMeta) string {
 		return `<label>` + label + `<input name="` + esc(f.Key) +
 			`" type="number" value="` + esc(f.Value) + `"></label>`
 	default:
-		extra := ""
-		if f.Key == "AI_BASE_URL" {
-			extra = ` list="ai-base-url-presets"`
+		// datalist 在手机 Chrome 上不显示下拉箭头，这三个字段用真 select + 自定义输入框。
+		switch f.Key {
+		case "AI_BASE_URL":
+			return presetSelectHTML(f, aiBaseURLPresets, "https://api.openai.com/v1")
+		case "AI_MODEL":
+			return presetSelectHTML(f, aiModelPresets, "gpt-5.2")
+		case "AI_MODEL_FALLBACKS":
+			return presetSelectHTML(f, aiModelPresets, "gpt-5.4-mini")
 		}
-		if f.Key == "AI_MODEL" || f.Key == "AI_MODEL_FALLBACKS" {
-			extra = ` list="ai-model-presets"`
-			if f.Value == "" {
-				if f.Key == "AI_MODEL" {
-					extra += ` placeholder="gpt-5.2"`
-				} else {
-					extra += ` placeholder="gpt-5.4-mini"`
-				}
-			}
-		}
-		html := `<label>` + label + `<input name="` + esc(f.Key) +
-			`" value="` + esc(f.Value) + `"` + extra + `></label>`
-		if f.Key == "AI_MODEL" {
-			html += aiModelPresetsHTML()
-		}
-		if f.Key == "AI_BASE_URL" {
-			html += aiBaseURLPresetsHTML()
-		}
-		return html
+		return `<label>` + label + `<input name="` + esc(f.Key) +
+			`" value="` + esc(f.Value) + `"></label>`
 	}
 }
 
-// aiModelPresets 是 AI 设置页模型输入框的下拉建议（仍可自由输入）。
+// presetSelectHTML 渲染预设下拉框：预设 + 「自定义…」。
+// 真正提交的仍是同名 input（字段名不变，保存逻辑不变）；
+// 选预设时 JS 把值同步进 input 并隐藏它，选自定义时显示 input 填任意值。
+// 已存值不在预设里时自动选中自定义并回填；空值选中「未设置」。
+func presetSelectHTML(f FieldMeta, presets []string, placeholder string) string {
+	label := esc(f.Label) + ` <code>` + esc(f.Key) + `</code>`
+	inPresets := false
+	for _, p := range presets {
+		if p == f.Value {
+			inPresets = true
+		}
+	}
+	custom := f.Value != "" && !inPresets
+	var b strings.Builder
+	b.WriteString(`<label>` + label)
+	b.WriteString(`<select id="sel-` + esc(f.Key) + `" onchange="presetSync('` + esc(f.Key) + `')">`)
+	sel := ""
+	if f.Value == "" {
+		sel = " selected"
+	}
+	b.WriteString(`<option value=""` + sel + `>（未设置，默认 ` + esc(placeholder) + `）</option>`)
+	for _, p := range presets {
+		sel = ""
+		if p == f.Value {
+			sel = " selected"
+		}
+		b.WriteString(`<option value="` + esc(p) + `"` + sel + `>` + esc(p) + `</option>`)
+	}
+	sel = ""
+	if custom {
+		sel = " selected"
+	}
+	b.WriteString(`<option value="__custom__"` + sel + `>自定义…</option></select>`)
+	style := ` style="display:none"`
+	if custom {
+		style = ""
+	}
+	b.WriteString(`<input name="` + esc(f.Key) + `" id="inp-` + esc(f.Key) +
+		`" value="` + esc(f.Value) + `" placeholder="` + esc(placeholder) + `"` + style + `>`)
+	b.WriteString(`</label>`)
+	if f.Key == "AI_BASE_URL" { // 同步脚本只输出一次
+		b.WriteString(`<script>function presetSync(k){var s=document.getElementById('sel-'+k),i=document.getElementById('inp-'+k);if(s.value==='__custom__'){i.style.display='';i.focus()}else{i.style.display='none';i.value=s.value}}</script>`)
+	}
+	return b.String()
+}
+
+// aiModelPresets 是 AI 设置页模型下拉框的预设（另有「自定义…」可自由输入）。
 var aiModelPresets = []string{
 	"gpt-5.2", "gpt-5.4-mini", "gpt-5-mini", "gpt-5-nano",
 	"gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini", "o4-mini",
@@ -431,7 +465,7 @@ var aiModelPresets = []string{
 	"gemini-2.5-flash", "gemini-2.5-pro",
 }
 
-// aiBaseURLPresets 是 AI 设置页接口地址输入框的下拉建议（仍可自由输入）。
+// aiBaseURLPresets 是 AI 设置页接口地址下拉框的预设（另有「自定义…」可自由输入）。
 var aiBaseURLPresets = []string{
 	"https://api.openai.com/v1",
 	"https://openrouter.ai/api/v1",
@@ -443,26 +477,6 @@ var aiBaseURLPresets = []string{
 	"https://generativelanguage.googleapis.com/v1beta/openai/",
 	"https://api.x.ai/v1",
 	"https://api.groq.com/openai/v1",
-}
-
-func aiBaseURLPresetsHTML() string {
-	var b strings.Builder
-	b.WriteString(`<datalist id="ai-base-url-presets">`)
-	for _, u := range aiBaseURLPresets {
-		b.WriteString(`<option value="` + esc(u) + `">`)
-	}
-	b.WriteString(`</datalist>`)
-	return b.String()
-}
-
-func aiModelPresetsHTML() string {
-	var b strings.Builder
-	b.WriteString(`<datalist id="ai-model-presets">`)
-	for _, m := range aiModelPresets {
-		b.WriteString(`<option value="` + esc(m) + `">`)
-	}
-	b.WriteString(`</datalist>`)
-	return b.String()
 }
 
 func handleSettingsSave(w http.ResponseWriter, r *http.Request) {
