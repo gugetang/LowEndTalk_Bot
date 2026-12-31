@@ -64,6 +64,7 @@ func NewAdminHandler() http.Handler {
 	mux.HandleFunc("GET /logs", requireAuth(handleLogsPage))
 	mux.HandleFunc("GET /api/logs", requireAuth(handleAPILogs))
 	mux.HandleFunc("GET /api/offers", handleOffersAPI)
+	mux.HandleFunc("GET /api/offers/stream", handleOffersStream)
 	mux.HandleFunc("GET /exits", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/settings/scan#exits", http.StatusSeeOther)
 	}))
@@ -480,7 +481,7 @@ func renderSettingsPage(w http.ResponseWriter, r *http.Request, active string, g
 			if group == "Token设置" {
 				b.WriteString(nodeAtlasTokenHTML(cfg))
 				b.WriteString(nodeAtlasExtra)
-				b.WriteString(`<p class="muted">使用说明：接收方（如 NodeAtlas）填本站域名 + Token 就能调用 API 主动拉取优惠，本站不用填接收方地址。接口：GET /api/offers?since=0&amp;limit=100，请求头 X-Ingest-Token: &lt;Token&gt;（或 Authorization: Bearer &lt;Token&gt;）；响应 items 为优惠列表，存 next_cursor 下次带 since 增量拉取。开关关或未设 Token 时接口拒绝访问。Token 输入框留空保存不修改；「添加 Token」生成并直接保存新值、只显示一次，「删除 Token」清空保存值，两者都不保存本页其它未保存修改。</p>`)
+				b.WriteString(`<p class="muted">使用说明：接收方（如 NodeAtlas）填本站域名 + Token 保持长连接，本站提取到优惠后立即实时推送，本站不用填接收方地址，接收方也不用定时拉取。接口：GET /api/offers/stream?since=0，请求头 X-Ingest-Token: &lt;Token&gt;（或 Authorization: Bearer &lt;Token&gt;）；连接后先补推存量，随后每条新优惠以 SSE event: offer 实时推送，断线重连带最后 seq 补齐。开关关或未设 Token 时接口拒绝访问。Token 输入框留空保存不修改；「添加 Token」生成并直接保存新值、只显示一次，「删除 Token」清空保存值，两者都不保存本页其它未保存修改。</p>`)
 			}
 			if i == len(groups)-1 {
 				// 保存按钮在卡片右下角（所有设置页统一）；Telegram 页另加测试按钮。

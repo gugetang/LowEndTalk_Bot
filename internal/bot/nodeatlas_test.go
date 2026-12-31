@@ -367,3 +367,87 @@ func TestCheckRepliesPushesNodeAtlasUpdate(t *testing.T) {
 		t.Fatalf("回帖更新 published_at 应保留首帖时间，得到 %q", p.PublishedAt)
 	}
 }
+
+// 实时推送：接收方保持长连接，提取记入 feed 后立即收到推送，
+// 不用定时拉取；无 token 拒绝。
+func TestOffersStreamRealtimePush(t *testing.T) {
+	t.Setenv("DATA_DIR", t.TempDir())
+	if err := SaveConfigUpdates(map[string]any{"NODEATLAS_INGEST_TOKEN": "stream-token", "NODEATLAS_ENABLED": true}); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(NewAdminHandler())
+	defer srv.Close()
+
+	// 无 token 拒绝
+	resp, err := http.Get(srv.URL + "/api/offers/stream?since=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("无 token 应 401，得到 %d", resp.StatusCode)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/offers/stream?since=0", nil)
+	req.Header.Set("X-Ingest-Token", "stream-token")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("stream 应 200，得到 %d", resp.StatusCode)
+	}
+	lines := make(chan string, 64)
+	go func() {
+		buf := make([]byte, 4096)
+		var acc strings.Builder
+		for {
+			n, err := resp.Body.Read(buf)
+			if n > 0 {
+				acc.Write(buf[:n])
+				for strings.Contains(acc.String(), "\n") {
+					s := acc.String()
+					i := strings.Index(s, "\n")
+					lines <- s[:i]
+					acc.Reset()
+					acc.WriteString(s[i+1:])
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	// 等连接建立（: connected）后再提取，确保测的是实时推送而非补推
+	deadline := time.After(3 * time.Second)
+connected:
+	for {
+		select {
+		case line := <-lines:
+			if strings.Contains(line, "connected") {
+				break connected
+			}
+		case <-deadline:
+			t.Fatal("stream 未建立连接")
+		}
+	}
+	cfg := LoadConfig()
+	state := LoadState()
+	if !recordNodeAtlasOffer(cfg, state, NodeAtlasPayload{SourceID: "555", Title: "Realtime Offer", Merchant: "ExampleHost"}) {
+		t.Fatal("应记入 feed")
+	}
+	deadline = time.After(3 * time.Second)
+	for {
+		select {
+		case line := <-lines:
+			if strings.HasPrefix(line, "data:") && strings.Contains(line, `"source_id":"555"`) {
+				return // 实时收到
+			}
+		case <-deadline:
+			t.Fatal("提取后未实时收到推送")
+		}
+	}
+}

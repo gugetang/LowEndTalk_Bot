@@ -45,10 +45,10 @@ type Config struct {
 	TGProxyMode         string `json:"TG_PROXY_MODE" env:"TG_PROXY_MODE"` // 固定 follow，不在后台显示
 	TGProxyID           string `json:"TG_PROXY_ID" env:"TG_PROXY_ID"`
 
-	// Token 设置：优惠 API 开关 + Token。接收方（如 NodeAtlas）填本站
-	// 域名 + Token 主动拉取 GET /api/offers，本站不填接收方地址、不主动推送。
+	// Token 设置：优惠实时推送开关 + Token。接收方（如 NodeAtlas）填本站
+	// 域名 + Token 保持长连接，本站提取后立即推送，本站不填接收方地址。
 	// 环境变量 NODEATLAS_INGEST_TOKEN 优先于后台保存值。
-	NodeAtlasEnabled bool   `json:"NODEATLAS_ENABLED" env:"NODEATLAS_ENABLED" label:"启用 API" group:"Token设置"`
+	NodeAtlasEnabled bool   `json:"NODEATLAS_ENABLED" env:"NODEATLAS_ENABLED" label:"启用实时推送" group:"Token设置"`
 	NodeAtlasURL     string `json:"NODEATLAS_URL" env:"NODEATLAS_URL"` // 旧推送地址，保留兼容不显示
 	NodeAtlasToken   string `json:"NODEATLAS_INGEST_TOKEN" env:"NODEATLAS_INGEST_TOKEN" label:"Token" group:"Token设置" secret:"true"`
 

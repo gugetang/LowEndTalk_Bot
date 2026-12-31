@@ -16,7 +16,7 @@
 - **非优惠过滤**：`SKIP_NON_OFFER=true`（默认）时，AI 判定 `is_offer=false`（求助/讨论帖）或标题明确求助（`[Request]`、`looking for` 等）的帖子跳过推送；AI 提取结果需商家/价格/套餐至少两项非空才合格，不合格自动重试/换备用模型，全部不合格降级纯文本提取。
 - **提取方式**（`EXTRACT_MODE`，后台「AI 设置」顶部可切换）：`auto` 自动链（默认，配了 AI Key 优先 AI 提取，没有或失败自动谷歌翻译，翻译也失败原文推送）；`ai` 仅 AI；`translate` 仅谷歌翻译（免 Key）；`none` 仅原文。翻译/原文模式用正则关键词提取价格（含折扣/续费同价/首期优惠）/CPU/内存/硬盘/带宽流量/地点/优惠码/虚拟化及 IPv4·IPv6/DDoS/快照备份/退款/面板/付款方式等高频字段，结构化展示接近 AI 线报。
 - **Telegram 推送**：HTML 格式，「购买链接」「帖子链接」隐藏链接，只推标题/商家/套餐配置/价格/优惠码/链接，正文转义并对域名 / 邮箱 / IP / `/64` 等插入零宽字符防自动跳转，可禁用链接预览。
-- **Token设置 / 优惠 API**（默认开，后台 Telegram 页「Token设置」卡片）：提取结果记入优惠 feed，接收方（如 NodeAtlas）填本站域名 + Token 主动拉取 `GET /api/offers?since=<seq>&limit=100`（header `X-Ingest-Token` 或 `Authorization: Bearer`），本站不用填接收方地址、不主动推送；响应 `items` + `next_cursor` 增量拉取。同 `source_id` 按内容哈希去重，回帖补推/编辑重推时更新并分配新 seq。卡片内「添加 Token」随机生成 32 字节 hex 并直接保存、只显示一次可复制（之后不回显，Token 输入框留空保存不修改），「删除 Token」清空保存值；开关关或未设 Token 时接口拒绝访问。环境变量 `NODEATLAS_INGEST_TOKEN` 优先于后台保存值；env 锁定时添加不生效、删除只清后台保存值不改变当前生效 Token，页面会提示。
+- **Token设置 / 优惠实时推送**（默认开，后台 Telegram 页「Token设置」卡片）：接收方（如 NodeAtlas）填本站域名 + Token 保持长连接 `GET /api/offers/stream?since=<seq>`（header `X-Ingest-Token` 或 `Authorization: Bearer`），本站提取到优惠后立即通过该连接实时推送（SSE `event: offer`），不用填接收方地址，接收方也不用定时拉取；连接时先补推存量，断线重连带最后 seq 补齐。同 `source_id` 按内容哈希去重，回帖补推/编辑重推时更新并分配新 seq。卡片内「添加 Token」随机生成 32 字节 hex 并直接保存、只显示一次可复制（之后不回显，Token 输入框留空保存不修改），「删除 Token」清空保存值；开关关或未设 Token 时接口拒绝访问。环境变量 `NODEATLAS_INGEST_TOKEN` 优先于后台保存值；env 锁定时添加不生效、删除只清后台保存值不改变当前生效 Token，页面会提示。
 - **多出口代理**：HTTP / HTTPS / SOCKS5（带账号密码），后台增删改、启用/禁用、备注；三种策略：
   - `direct_first`：直连优先，失败或被拦截切代理依次重试；
   - `round_robin`：出口间轮询；

@@ -538,11 +538,11 @@ func (s *State) RecordOffer(payload NodeAtlasPayload) bool {
 	}
 	hash := nodeAtlasHash(payload)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.data.NodeAtlasPushed == nil {
 		s.data.NodeAtlasPushed = map[string]string{}
 	}
 	if s.data.NodeAtlasPushed[payload.SourceID] == hash {
+		s.mu.Unlock()
 		return false
 	}
 	s.data.NodeAtlasPushed[payload.SourceID] = hash
@@ -560,6 +560,8 @@ func (s *State) RecordOffer(payload NodeAtlasPayload) bool {
 		s.data.Offers = s.data.Offers[len(s.data.Offers)-offerFeedLimit:]
 	}
 	s.saveLocked()
+	s.mu.Unlock()
+	broadcastOffer(rec) // 提取后立即实时推送给已连接接收方
 	return true
 }
 

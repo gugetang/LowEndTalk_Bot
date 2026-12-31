@@ -1,9 +1,10 @@
 package bot
 
-// 优惠 API：提取结果除 Telegram 外记入 feed，接收方（如 NodeAtlas）
-// 填本站域名 + Token 主动拉取 GET /api/offers?since=<seq>。
-// 本站不填接收方地址、不主动推送。同 source_id 按 payload 哈希去重，
-// 内容变化（回帖补推/编辑重推）更新 feed 并分配新 seq。
+// 优惠实时推送：提取结果除 Telegram 外记入 feed 并立即推送给已连接的
+// 接收方。接收方（如 NodeAtlas）填本站域名 + Token 后保持长连接
+// GET /api/offers/stream?since=<seq>，本站提取后立刻通过该连接推送，
+// 不用填接收方地址，也不是接收方定时拉取。同 source_id 按 payload
+// 哈希去重，内容变化（回帖补推/编辑重推）更新 feed 并分配新 seq 再推。
 
 import (
 	"crypto/subtle"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -248,7 +250,8 @@ type offerAPIItem struct {
 // 鉴权：Token 设置里的 Token，请求头 X-Ingest-Token /
 // X-Webhook-Token / Authorization: Bearer。开关关或未设 Token 一律 401。
 // 响应 {items:[...], next_cursor, total_seq}，接收方存 next_cursor 增量拉。
-func handleOffersAPI(w http.ResponseWriter, r *http.Request) {
+// offersAuthorized 校验 Token 设置的开关与请求头 Token。
+func offersAuthorized(r *http.Request) bool {
 	cfg := LoadConfig()
 	want := strings.TrimSpace(cfg.NodeAtlasToken)
 	got := strings.TrimSpace(r.Header.Get("X-Ingest-Token"))
@@ -260,9 +263,13 @@ func handleOffersAPI(w http.ResponseWriter, r *http.Request) {
 			got = strings.TrimSpace(auth[7:])
 		}
 	}
+	return cfg.NodeAtlasEnabled && want != "" && got != "" &&
+		subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+}
+
+func handleOffersAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	if !cfg.NodeAtlasEnabled || want == "" || got == "" ||
-		subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+	if !offersAuthorized(r) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
 		return
@@ -282,4 +289,128 @@ func handleOffersAPI(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"items": items, "next_cursor": next, "total_seq": maxSeq,
 	})
+}
+
+// ---- 实时推送长连接（SSE） ----
+
+var offerSubs = struct {
+	mu   sync.Mutex
+	next int
+	ch   map[int]chan OfferRecord
+}{ch: map[int]chan OfferRecord{}}
+
+// broadcastOffer 把新记入 feed 的优惠立即推给所有已连接接收方。
+// 非阻塞：慢接收方丢弃本次推送，靠重连时 since 补齐，不拖慢提取。
+func broadcastOffer(rec OfferRecord) {
+	offerSubs.mu.Lock()
+	defer offerSubs.mu.Unlock()
+	for _, ch := range offerSubs.ch {
+		select {
+		case ch <- rec:
+		default:
+		}
+	}
+}
+
+func subscribeOffers() (int, chan OfferRecord) {
+	offerSubs.mu.Lock()
+	defer offerSubs.mu.Unlock()
+	offerSubs.next++
+	ch := make(chan OfferRecord, 64)
+	offerSubs.ch[offerSubs.next] = ch
+	return offerSubs.next, ch
+}
+
+func unsubscribeOffers(id int) {
+	offerSubs.mu.Lock()
+	defer offerSubs.mu.Unlock()
+	delete(offerSubs.ch, id)
+}
+
+// handleOffersStream 实时推送接口：GET /api/offers/stream?since=<seq>
+// 鉴权同 /api/offers。连接后先补推 seq 大于 since 的存量，随后每条
+// 新提取优惠立即以 SSE event: offer 推送（data 为 payload 平铺 +
+// seq/updated_at，id 为 seq）；15 秒心跳保活。接收方断线重连带上
+// 最后 seq 即可补齐，不用定时拉取。
+func handleOffersStream(w http.ResponseWriter, r *http.Request) {
+	if !offersAuthorized(r) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
+	if last := strings.TrimSpace(r.Header.Get("Last-Event-ID")); last != "" {
+		if n, err := strconv.ParseInt(last, 10, 64); err == nil && n > since {
+			since = n
+		}
+	}
+	subID, ch := subscribeOffers()
+	defer unsubscribeOffers(subID)
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("Connection", "keep-alive")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	send := func(rec OfferRecord) bool {
+		raw, err := json.Marshal(offerAPIItem{NodeAtlasPayload: rec.Payload, Seq: rec.Seq, UpdatedAt: rec.UpdatedAt})
+		if err != nil {
+			return true
+		}
+		if _, err := w.Write([]byte("id: " + strconv.FormatInt(rec.Seq, 10) + "\nevent: offer\ndata: " + string(raw) + "\n\n")); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+	// 先补推存量（连接前已提取的），再进入实时推送。
+	cursor := since
+	records, _ := LoadState().OffersSince(cursor, 200)
+	for _, rec := range records {
+		if !send(rec) {
+			return
+		}
+		cursor = rec.Seq
+	}
+	_, _ = w.Write([]byte(": connected\n\n"))
+	flusher.Flush()
+	heartbeat := time.NewTicker(15 * time.Second)
+	defer heartbeat.Stop()
+	// 兜底复查：engine 与 admin 若不在同一进程，广播到不了这里，
+	// 每 5 秒查一次 feed 补推（仍是本站主动推，接收方不拉取）。
+	fallback := time.NewTicker(5 * time.Second)
+	defer fallback.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case rec := <-ch:
+			if rec.Seq <= cursor {
+				continue
+			}
+			if !send(rec) {
+				return
+			}
+			cursor = rec.Seq
+		case <-fallback.C:
+			records, _ := LoadState().OffersSince(cursor, 200)
+			for _, rec := range records {
+				if !send(rec) {
+					return
+				}
+				cursor = rec.Seq
+			}
+		case <-heartbeat.C:
+			if _, err := w.Write([]byte(": ping\n\n")); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
 }
