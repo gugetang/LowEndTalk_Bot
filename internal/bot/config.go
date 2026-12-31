@@ -1,7 +1,7 @@
 package bot
 
 // 配置加载：默认值 < 环境变量 < data/config.json（后台保存，优先级最高）。
-// 例外：NODEATLAS_URL / NODEATLAS_INGEST_TOKEN 环境变量优先于后台保存值。
+// 例外：NODEATLAS_INGEST_TOKEN 环境变量优先于后台保存值。
 //
 
 import (
@@ -45,12 +45,12 @@ type Config struct {
 	TGProxyMode         string `json:"TG_PROXY_MODE" env:"TG_PROXY_MODE"` // 固定 follow，不在后台显示
 	TGProxyID           string `json:"TG_PROXY_ID" env:"TG_PROXY_ID"`
 
-	// NodeAtlas 推送：提取结果同步推一份到 NodeAtlas ingest 接口。
-	// 默认开（未配 Token 时只入待推队列，配好后自动补推）；后台 Telegram 页可改，
-	// 环境变量 NODEATLAS_URL / NODEATLAS_INGEST_TOKEN 优先于后台保存值。
-	NodeAtlasEnabled bool   `json:"NODEATLAS_ENABLED" env:"NODEATLAS_ENABLED" label:"启用 NodeAtlas 推送" group:"NodeAtlas 推送"`
-	NodeAtlasURL     string `json:"NODEATLAS_URL" env:"NODEATLAS_URL" label:"NodeAtlas 地址" group:"NodeAtlas 推送"`
-	NodeAtlasToken   string `json:"NODEATLAS_INGEST_TOKEN" env:"NODEATLAS_INGEST_TOKEN" label:"Ingest Token" group:"NodeAtlas 推送" secret:"true"`
+	// Token 设置：优惠 API 开关 + Token。接收方（如 NodeAtlas）填本站
+	// 域名 + Token 主动拉取 GET /api/offers，本站不填接收方地址、不主动推送。
+	// 环境变量 NODEATLAS_INGEST_TOKEN 优先于后台保存值。
+	NodeAtlasEnabled bool   `json:"NODEATLAS_ENABLED" env:"NODEATLAS_ENABLED" label:"启用 API" group:"Token设置"`
+	NodeAtlasURL     string `json:"NODEATLAS_URL" env:"NODEATLAS_URL"` // 旧推送地址，保留兼容不显示
+	NodeAtlasToken   string `json:"NODEATLAS_INGEST_TOKEN" env:"NODEATLAS_INGEST_TOKEN" label:"Token" group:"Token设置" secret:"true"`
 
 	// 扫描（以下 4 项不在后台显示，仅环境变量/config.json 可配，默认 Offers/auto/2页）
 	LETOffersURL        string `json:"LET_OFFERS_URL" env:"LET_OFFERS_URL"`
@@ -106,7 +106,6 @@ func defaultConfig() *Config {
 		TGDisableWebPreview: true,
 		TGProxyMode:         "follow",
 		NodeAtlasEnabled:    true,
-		NodeAtlasURL:        "http://127.0.0.1:9999",
 		LETOffersURL:        "https://lowendtalk.com/categories/offers",
 		FeedMode:            "auto",
 		LETMaxPages:         2,
@@ -295,11 +294,8 @@ func LoadConfig() *Config {
 	if cfg.Exits == nil {
 		cfg.Exits = []Exit{}
 	}
-	// NodeAtlas 地址/Token：环境变量可覆盖后台保存值（部署侧注入优先），
+	// Token：环境变量可覆盖后台保存值（部署侧注入优先），
 	// 与其它配置的「config.json 优先」相反，单独在最后重应用。
-	if v := strings.TrimSpace(os.Getenv("NODEATLAS_URL")); v != "" {
-		cfg.NodeAtlasURL = v
-	}
 	if v := strings.TrimSpace(os.Getenv("NODEATLAS_INGEST_TOKEN")); v != "" {
 		cfg.NodeAtlasToken = v
 	}

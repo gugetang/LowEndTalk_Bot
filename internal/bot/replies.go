@@ -119,12 +119,12 @@ func checkReplies(ctx context.Context, cfg *Config, state *State, em *ExitManage
 		}
 		state.MarkReplyPushed(hash, post.ID, "活动更新："+post.Title, post.URL,
 			info.Merchant+" "+info.Price)
-		// 回帖更新同步推 NodeAtlas：同 source_id 更新，发布时间保留首帖的
+		// 回帖更新同步记入优惠 API feed：同 source_id 更新，发布时间保留首帖的
 		publishedAt := detail.PostedAt
 		if publishedAt.IsZero() {
 			publishedAt = post.PostedAt
 		}
-		deliverNodeAtlas(ctx, cfg, state,
+		recordNodeAtlasOffer(cfg, state,
 			buildNodeAtlasPayloadAt(post, info, replyDetail, publishedAt))
 		pushed++
 		log.Printf("已补推回帖 %s 回复 %s: %s", post.ID, reply.ID, post.Title)

@@ -67,6 +67,13 @@ type NodeAtlasPending struct {
 	LastError string           `json:"last_error,omitempty"`
 }
 
+// OfferRecord 是优惠 API 的一条记录（供接收方按 seq 增量拉取）。
+type OfferRecord struct {
+	Seq       int64            `json:"seq"`
+	Payload   NodeAtlasPayload `json:"payload"`
+	UpdatedAt string           `json:"updated_at"`
+}
+
 type stateData struct {
 	Pushed      map[string]PushedRecord  `json:"pushed"`
 	Seen        map[string]SeenRecord    `json:"seen"`
@@ -81,6 +88,9 @@ type stateData struct {
 	NodeAtlasPushed map[string]string `json:"nodeatlas_pushed,omitempty"`
 	// NodeAtlasPending: source_id -> 待补推 payload（同 id 新内容覆盖旧的）
 	NodeAtlasPending map[string]NodeAtlasPending `json:"nodeatlas_pending,omitempty"`
+	// Offers: 优惠 API feed（新在后，上限 offerFeedLimit）；OfferSeq 为已分配最大 seq
+	Offers   []OfferRecord `json:"offers,omitempty"`
+	OfferSeq int64         `json:"offer_seq,omitempty"`
 }
 
 // State 是线程安全的状态存储。
@@ -142,6 +152,24 @@ func (s *State) Reload() {
 	}
 	if d.NodeAtlasPending != nil {
 		s.data.NodeAtlasPending = d.NodeAtlasPending
+	}
+	if d.Offers != nil {
+		s.data.Offers = d.Offers
+	}
+	if d.OfferSeq > s.data.OfferSeq {
+		s.data.OfferSeq = d.OfferSeq
+	}
+	// 旧推送模型遗留的待推 payload 播种进 feed，拉取方不丢历史优惠。
+	if len(s.data.Offers) == 0 && len(s.data.NodeAtlasPending) > 0 {
+		items := make([]NodeAtlasPending, 0, len(s.data.NodeAtlasPending))
+		for _, it := range s.data.NodeAtlasPending {
+			items = append(items, it)
+		}
+		sort.Slice(items, func(i, j int) bool { return items[i].QueuedAt < items[j].QueuedAt })
+		for _, it := range items {
+			s.data.OfferSeq++
+			s.data.Offers = append(s.data.Offers, OfferRecord{Seq: s.data.OfferSeq, Payload: it.Payload, UpdatedAt: it.QueuedAt})
+		}
 	}
 	s.data.History = d.History
 	s.data.Engine = d.Engine
@@ -498,4 +526,58 @@ func (s *State) RecordNodeAtlasAttempt(sourceID, lastError string) {
 	item.LastError = lastError
 	s.data.NodeAtlasPending[sourceID] = item
 	s.saveLocked()
+}
+
+const offerFeedLimit = 200
+
+// RecordOffer 把一条优惠记入 API feed：同 source_id 同内容不重复记，
+// 内容变化更新原记录并分配新 seq（拉取方增量拿到更新）。返回是否记录/更新。
+func (s *State) RecordOffer(payload NodeAtlasPayload) bool {
+	if payload.SourceID == "" {
+		return false
+	}
+	hash := nodeAtlasHash(payload)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.data.NodeAtlasPushed == nil {
+		s.data.NodeAtlasPushed = map[string]string{}
+	}
+	if s.data.NodeAtlasPushed[payload.SourceID] == hash {
+		return false
+	}
+	s.data.NodeAtlasPushed[payload.SourceID] = hash
+	delete(s.data.NodeAtlasPending, payload.SourceID)
+	s.data.OfferSeq++
+	rec := OfferRecord{Seq: s.data.OfferSeq, Payload: payload, UpdatedAt: nowISO()}
+	for i := range s.data.Offers {
+		if s.data.Offers[i].Payload.SourceID == payload.SourceID {
+			s.data.Offers = append(s.data.Offers[:i], s.data.Offers[i+1:]...)
+			break
+		}
+	}
+	s.data.Offers = append(s.data.Offers, rec)
+	if len(s.data.Offers) > offerFeedLimit {
+		s.data.Offers = s.data.Offers[len(s.data.Offers)-offerFeedLimit:]
+	}
+	s.saveLocked()
+	return true
+}
+
+// OffersSince 返回 seq 大于 since 的优惠（旧到新）与当前最大 seq。
+func (s *State) OffersSince(since int64, limit int) ([]OfferRecord, int64) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []OfferRecord{}
+	for _, rec := range s.data.Offers {
+		if rec.Seq > since {
+			out = append(out, rec)
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, s.data.OfferSeq
 }

@@ -54,7 +54,7 @@ func NewAdminHandler() http.Handler {
 	mux.HandleFunc("POST /settings", requireAuth(handleSettingsSave))
 	mux.HandleFunc("GET /settings/ai", requireAuth(settingsPage("ai", []string{"AI 提取"})))
 	mux.HandleFunc("POST /settings/ai", requireAuth(handleSettingsSave))
-	mux.HandleFunc("GET /settings/telegram", requireAuth(settingsPage("telegram", []string{"Telegram 推送", "NodeAtlas 推送"})))
+	mux.HandleFunc("GET /settings/telegram", requireAuth(settingsPage("telegram", []string{"Telegram 推送", "Token设置"})))
 	mux.HandleFunc("POST /settings/telegram", requireAuth(handleSettingsSave))
 	mux.HandleFunc("POST /settings/telegram/test", requireAuth(handleTelegramTest))
 	mux.HandleFunc("POST /settings/telegram/nodeatlas-token/generate", requireAuth(handleNodeAtlasTokenGenerate))
@@ -63,6 +63,7 @@ func NewAdminHandler() http.Handler {
 	mux.HandleFunc("POST /settings/scan", requireAuth(handleSettingsSave))
 	mux.HandleFunc("GET /logs", requireAuth(handleLogsPage))
 	mux.HandleFunc("GET /api/logs", requireAuth(handleAPILogs))
+	mux.HandleFunc("GET /api/offers", handleOffersAPI)
 	mux.HandleFunc("GET /exits", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/settings/scan#exits", http.StatusSeeOther)
 	}))
@@ -476,10 +477,10 @@ func renderSettingsPage(w http.ResponseWriter, r *http.Request, active string, g
 				b.WriteString(fieldHTMLWithBase(f, baseURL))
 			}
 			b.WriteString(`</div>`)
-			if group == "NodeAtlas 推送" {
+			if group == "Token设置" {
 				b.WriteString(nodeAtlasTokenHTML(cfg))
 				b.WriteString(nodeAtlasExtra)
-				b.WriteString(`<p class="muted">提取结果同步推一份到 NodeAtlas（POST 地址 + /api/ingest/let）。未填 Token 时先入待推队列，填好后自动补推；环境变量 NODEATLAS_URL / NODEATLAS_INGEST_TOKEN 优先于此处保存值。Docker 部署时地址填宿主机网桥 IP（如 http://172.17.0.1:9999），容器内 127.0.0.1 不是宿主机。Token 输入框留空保存不修改；「生成 Token」直接保存新值并只显示一次，「删除 Token」清空保存值，两者都不保存本页其它未保存修改。</p>`)
+				b.WriteString(`<p class="muted">使用说明：接收方（如 NodeAtlas）填本站域名 + Token 就能调用 API 主动拉取优惠，本站不用填接收方地址。接口：GET /api/offers?since=0&amp;limit=100，请求头 X-Ingest-Token: &lt;Token&gt;（或 Authorization: Bearer &lt;Token&gt;）；响应 items 为优惠列表，存 next_cursor 下次带 since 增量拉取。开关关或未设 Token 时接口拒绝访问。Token 输入框留空保存不修改；「添加 Token」生成并直接保存新值、只显示一次，「删除 Token」清空保存值，两者都不保存本页其它未保存修改。</p>`)
 			}
 			if i == len(groups)-1 {
 				// 保存按钮在卡片右下角（所有设置页统一）；Telegram 页另加测试按钮。
@@ -780,9 +781,9 @@ func handleTelegramTest(w http.ResponseWriter, r *http.Request) {
 	redirectMsg(w, r, "/settings/telegram", "测试消息已发送，请查看 Telegram")
 }
 
-// --- NodeAtlas Ingest Token 管理 ---
+// --- Token 设置（优惠 API Token 管理） ---
 
-// nodeAtlasTokenHTML 渲染 NodeAtlas 卡片内的 Token 状态与生成/删除按钮。
+// nodeAtlasTokenHTML 渲染 Token设置 卡片内的 Token 状态与添加/删除按钮。
 // 按钮用 formaction 提交到专用端点，立即生效，不保存本页其它未保存修改。
 func nodeAtlasTokenHTML(cfg *Config) string {
 	locked := NodeAtlasTokenEnvLocked()
@@ -800,17 +801,17 @@ func nodeAtlasTokenHTML(cfg *Config) string {
 	if !locked && cfg.NodeAtlasToken == "" {
 		delDisabled = " disabled"
 	}
-	delConfirm := "确认删除已保存的 NodeAtlas Token？删除后推送将入待推队列，直到重新填入或生成。"
+	delConfirm := "确认删除已保存的 Token？删除后优惠 API 将拒绝访问，直到重新填入或添加。"
 	if locked {
 		delConfirm = "环境变量已锁定：删除只清空后台保存值，当前环境变量 Token 仍生效。确认清空后台保存值？"
 	}
 	var b strings.Builder
 	if locked {
-		b.WriteString(`<p class="flash token-warn">环境变量 NODEATLAS_INGEST_TOKEN 已设置并优先覆盖后台保存值（env 锁定）：「生成 Token」不生效；「删除 Token」只清空后台保存值，不会改变当前生效 Token。要改用后台管理，请先移除部署环境变量并重建容器。</p>`)
+		b.WriteString(`<p class="flash token-warn">环境变量 NODEATLAS_INGEST_TOKEN 已设置并优先覆盖后台保存值（env 锁定）：「添加 Token」不生效；「删除 Token」只清空后台保存值，不会改变当前生效 Token。要改用后台管理，请先移除部署环境变量并重建容器。</p>`)
 	}
 	b.WriteString(`<div class="actions token-actions"><span class="muted">` + esc(status) + `</span>` +
 		`<button type="submit" formaction="/settings/telegram/nodeatlas-token/generate" formnovalidate` + genDisabled +
-		` onclick="return confirm('生成新 Token 将直接保存并覆盖现有 Token，旧 Token 立即失效。确认生成？')">生成 Token</button>` +
+		` onclick="return confirm('生成新 Token 将直接保存并覆盖现有 Token，旧 Token 立即失效。确认生成？')">添加 Token</button>` +
 		`<button class="danger" type="submit" formaction="/settings/telegram/nodeatlas-token/delete" formnovalidate` + delDisabled +
 		` onclick="return confirm('` + delConfirm + `')">删除 Token</button></div>`)
 	return b.String()
@@ -818,7 +819,7 @@ func nodeAtlasTokenHTML(cfg *Config) string {
 
 // nodeAtlasTokenOnceHTML 一次性显示刚生成的 Token（可复制），之后不回显。
 func nodeAtlasTokenOnceHTML(token string) string {
-	return `<div class="token-once" role="status"><p><strong>新 Token 已生成并保存，只显示这一次。</strong>请立即复制到 NodeAtlas 侧；刷新或离开本页后不再回显，丢失只能重新生成。</p>` +
+	return `<div class="token-once" role="status"><p><strong>新 Token 已生成并保存，只显示这一次。</strong>请立即复制到接收方（如 NodeAtlas）后台；刷新或离开本页后不再回显，丢失只能重新生成。</p>` +
 		`<div class="token-row"><input id="nodeatlas-new-token" readonly value="` + esc(token) +
 		`" autocomplete="off" spellcheck="false"><button type="button" onclick="copyNodeAtlasToken(this)">复制</button></div></div>` +
 		`<script>function copyNodeAtlasToken(btn){var i=document.getElementById('nodeatlas-new-token');i.select();i.setSelectionRange(0,i.value.length);function done(){btn.textContent='已复制'}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(i.value).then(done).catch(function(){document.execCommand('copy');done()})}else{document.execCommand('copy');done()}}</script>`
@@ -838,12 +839,12 @@ func generateNodeAtlasToken() (string, error) {
 func handleNodeAtlasTokenGenerate(w http.ResponseWriter, r *http.Request) {
 	if NodeAtlasTokenEnvLocked() {
 		redirectMsg(w, r, "/settings/telegram",
-			"环境变量 NODEATLAS_INGEST_TOKEN 已锁定（env 锁定），生成不生效：请先移除环境变量并重建容器，再用后台生成")
+			"环境变量 NODEATLAS_INGEST_TOKEN 已锁定（env 锁定），生成不生效：请先移除环境变量并重建容器，再用后台添加")
 		return
 	}
 	token, err := generateNodeAtlasToken()
 	if err != nil {
-		redirectMsg(w, r, "/settings/telegram", "生成 Token 失败: "+err.Error())
+		redirectMsg(w, r, "/settings/telegram", "添加 Token 失败: "+err.Error())
 		return
 	}
 	if err := SaveConfigUpdates(map[string]any{"NODEATLAS_INGEST_TOKEN": token}); err != nil {
@@ -852,7 +853,7 @@ func handleNodeAtlasTokenGenerate(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	renderSettingsPage(w, r, "telegram",
-		[]string{"Telegram 推送", "NodeAtlas 推送"}, nodeAtlasTokenOnceHTML(token))
+		[]string{"Telegram 推送", "Token设置"}, nodeAtlasTokenOnceHTML(token))
 }
 
 // handleNodeAtlasTokenDelete 清空后台保存的 Token。env 锁定时当前生效值
@@ -868,7 +869,7 @@ func handleNodeAtlasTokenDelete(w http.ResponseWriter, r *http.Request) {
 			"已清空后台保存的 Token，但环境变量 NODEATLAS_INGEST_TOKEN 仍锁定生效，当前 Token 未改变（删除对当前生效值不生效）")
 		return
 	}
-	redirectMsg(w, r, "/settings/telegram", "NodeAtlas Token 已删除")
+	redirectMsg(w, r, "/settings/telegram", "Token 已删除")
 }
 
 // --- 出口管理 ---

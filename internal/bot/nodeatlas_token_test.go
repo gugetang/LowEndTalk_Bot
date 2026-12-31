@@ -75,7 +75,7 @@ func TestNodeAtlasTokenGenerateDeleteFlow(t *testing.T) {
 	authed := naTokenAdmin(t)
 
 	body := authed("GET", "/settings/telegram", nil).Body.String()
-	for _, want := range []string{"生成 Token", "删除 Token", "Token 状态：未设置"} {
+	for _, want := range []string{"添加 Token", "删除 Token", "Token 状态：未设置"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("NodeAtlas 卡片缺 %q", want)
 		}
@@ -117,7 +117,7 @@ func TestNodeAtlasTokenGenerateDeleteFlow(t *testing.T) {
 		t.Fatal("生成后应显示已设置（后台保存）")
 	}
 	authed("POST", "/settings/telegram", url.Values{
-		"_scope":                 {"Telegram 推送,NodeAtlas 推送"},
+		"_scope":                 {"Telegram 推送,Token设置"},
 		"NODEATLAS_ENABLED":      {"on"},
 		"NODEATLAS_URL":          {"http://127.0.0.1:9999"},
 		"NODEATLAS_INGEST_TOKEN": {""},
@@ -161,7 +161,7 @@ func TestNodeAtlasTokenEnvLocked(t *testing.T) {
 	}
 
 	body := authed("GET", "/settings/telegram", nil).Body.String()
-	for _, want := range []string{"env 锁定", "「生成 Token」不生效",
+	for _, want := range []string{"env 锁定", "「添加 Token」不生效",
 		"不会改变当前生效 Token",
 		`formaction="/settings/telegram/nodeatlas-token/generate" formnovalidate disabled`} {
 		if !strings.Contains(body, want) {

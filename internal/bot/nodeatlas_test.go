@@ -3,13 +3,11 @@ package bot
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,7 +30,7 @@ func TestBuildNodeAtlasPayloadMapping(t *testing.T) {
 		PostedAt: post.PostedAt}
 	p := buildNodeAtlasPayload(post, info, detail)
 	want := NodeAtlasPayload{
-		SourceID: "900001", Title: post.Title, Merchant: "ExampleHost",
+		Source: "LowEndTalk", SourceID: "900001", Title: post.Title, Merchant: "ExampleHost",
 		ProductName: "2 vCore AMD EPYC / 2 GB / 40 GB NVMe",
 		CPU:         "2 vCore AMD EPYC", Memory: "2 GB", Disk: "40 GB NVMe",
 		Bandwidth: "2 Gbps", Traffic: "不限流量", Location: "法兰克福",
@@ -94,187 +92,89 @@ func TestParsePriceAndSplitNetwork(t *testing.T) {
 	}
 }
 
-// naTestServer 记录收到的 ingest 请求，failFirst 次先返回 500。
-type naTestServer struct {
-	*httptest.Server
-	calls    atomic.Int32
-	mu       sync.Mutex
-	payloads []NodeAtlasPayload
-	tokens   []string
-	paths    []string
-}
-
-func newNATestServer(t *testing.T, failFirst int32) *naTestServer {
-	t.Helper()
-	s := &naTestServer{}
-	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n := s.calls.Add(1)
-		body, _ := io.ReadAll(r.Body)
-		var p NodeAtlasPayload
-		_ = json.Unmarshal(body, &p)
-		s.mu.Lock()
-		s.payloads = append(s.payloads, p)
-		s.tokens = append(s.tokens, r.Header.Get("X-Ingest-Token"))
-		s.paths = append(s.paths, r.URL.Path)
-		s.mu.Unlock()
-		if n <= failFirst {
-			w.WriteHeader(http.StatusInternalServerError)
-			_, _ = w.Write([]byte("boom"))
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"ok":true}`))
-	}))
-	t.Cleanup(s.Close)
-	return s
-}
-
-func naTestCfg(serverURL string) *Config {
-	cfg := defaultConfig()
-	cfg.NodeAtlasURL = serverURL
-	cfg.NodeAtlasToken = "test-ingest-token"
-	return cfg
-}
-
-func TestDeliverNodeAtlasRetryAndDedupe(t *testing.T) {
+func TestRecordOfferFeedAndAPI(t *testing.T) {
 	t.Setenv("DATA_DIR", t.TempDir())
-	oldDelays := nodeAtlasRetryDelays
-	nodeAtlasRetryDelays = []time.Duration{time.Millisecond, time.Millisecond}
-	defer func() { nodeAtlasRetryDelays = oldDelays }()
-
-	server := newNATestServer(t, 2) // 前两次 500，第三次成功
-	cfg := naTestCfg(server.URL)
+	cfg := defaultConfig()
+	cfg.NodeAtlasToken = "test-token"
 	state := LoadState()
 	payload := NodeAtlasPayload{SourceID: "123", Title: "t", Price: "12"}
-
-	if !deliverNodeAtlas(context.Background(), cfg, state, payload) {
-		t.Fatal("重试后应推送成功")
+	if !recordNodeAtlasOffer(cfg, state, payload) {
+		t.Fatal("应记入 feed")
 	}
-	if server.calls.Load() != 3 {
-		t.Fatalf("应请求 3 次（2 失败+1 成功），得到 %d", server.calls.Load())
-	}
-	if server.paths[0] != "/api/ingest/let" || server.tokens[0] != "test-ingest-token" {
-		t.Fatalf("路径/Token header 错误: %s %q", server.paths[0], server.tokens[0])
-	}
-	if state.NodeAtlasHashOf("123") == "" || len(state.NodeAtlasPendingList()) != 0 {
-		t.Fatal("成功后应记已推哈希且队列为空")
-	}
-	// 同内容再推：去重跳过，不发请求（重载后仍去重，持久化）
+	// 同内容重复：去重（重载后仍去重）
 	state = LoadState()
-	if deliverNodeAtlas(context.Background(), cfg, state, payload) {
-		t.Fatal("同内容重复推送应被去重跳过")
+	if recordNodeAtlasOffer(cfg, state, payload) {
+		t.Fatal("同内容应去重")
 	}
-	if server.calls.Load() != 3 {
-		t.Fatalf("去重后不应再发请求，calls=%d", server.calls.Load())
-	}
-	// 内容变化（回帖更新）：同 source_id 再推
+	// 内容变化：更新并分配新 seq
 	payload.Price = "10"
-	payload.Coupon = "NEWCODE"
-	if !deliverNodeAtlas(context.Background(), cfg, state, payload) {
-		t.Fatal("内容变化应同 source_id 更新推送")
+	if !recordNodeAtlasOffer(cfg, state, payload) {
+		t.Fatal("内容变化应更新 feed")
 	}
-	if server.calls.Load() != 4 || server.payloads[3].Coupon != "NEWCODE" {
-		t.Fatalf("更新推送错误: calls=%d payload=%+v", server.calls.Load(), server.payloads[3])
+	records, maxSeq := state.OffersSince(0, 100)
+	if len(records) != 1 || records[0].Payload.Price != "10" || maxSeq != 2 {
+		t.Fatalf("feed 错误: %+v maxSeq=%d", records, maxSeq)
 	}
-}
-
-func TestDeliverNodeAtlasQueueAndFlush(t *testing.T) {
-	t.Setenv("DATA_DIR", t.TempDir())
-	server := newNATestServer(t, 0)
-	state := LoadState()
-	payload := NodeAtlasPayload{SourceID: "456", Title: "queued"}
-
-	// 未配置 Token：入队不发请求
-	cfg := naTestCfg(server.URL)
-	cfg.NodeAtlasToken = ""
-	if deliverNodeAtlas(context.Background(), cfg, state, payload) {
-		t.Fatal("未配置 Token 不应推送成功")
+	if recs, _ := state.OffersSince(2, 100); len(recs) != 0 {
+		t.Fatalf("since=2 应无新条目: %+v", recs)
 	}
-	if server.calls.Load() != 0 || len(state.NodeAtlasPendingList()) != 1 {
-		t.Fatalf("应入待推队列且未发请求: calls=%d pending=%d",
-			server.calls.Load(), len(state.NodeAtlasPendingList()))
+	// API 鉴权与拉取
+	if err := SaveConfigUpdates(map[string]any{"NODEATLAS_INGEST_TOKEN": "test-token", "NODEATLAS_ENABLED": true}); err != nil {
+		t.Fatal(err)
 	}
-	// 队列持久化：重载后仍在；未配置时 flush 不动队列
-	state = LoadState()
-	if n := flushNodeAtlasPending(context.Background(), cfg, state); n != 0 ||
-		len(state.NodeAtlasPendingList()) != 1 {
-		t.Fatalf("未配置时 flush 应保留队列: n=%d pending=%d", n, len(state.NodeAtlasPendingList()))
+	handler := NewAdminHandler()
+	get := func(token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/api/offers?since=0", nil)
+		if token != "" {
+			req.Header.Set("X-Ingest-Token", token)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
 	}
-	// 配置好 Token 后补推成功，队列清空
-	cfg.NodeAtlasToken = "test-ingest-token"
-	if n := flushNodeAtlasPending(context.Background(), cfg, state); n != 1 {
-		t.Fatalf("配置后应补推 1 条，得到 %d", n)
+	if rec := get("wrong"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("错 token 应 401，得到 %d", rec.Code)
 	}
-	if server.calls.Load() != 1 || len(state.NodeAtlasPendingList()) != 0 ||
-		state.NodeAtlasHashOf("456") == "" {
-		t.Fatalf("补推后状态错误: calls=%d pending=%d hash=%q",
-			server.calls.Load(), len(state.NodeAtlasPendingList()), state.NodeAtlasHashOf("456"))
+	rec := get("test-token")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"source_id":"123"`) ||
+		!strings.Contains(rec.Body.String(), `"next_cursor":2`) {
+		t.Fatalf("API 拉取错误: %d %s", rec.Code, rec.Body.String())
 	}
-
-	// 开关关：不推不入队
+	// 开关关：API 拒绝，且不再记录
 	cfg.NodeAtlasEnabled = false
-	if deliverNodeAtlas(context.Background(), cfg, state,
-		NodeAtlasPayload{SourceID: "789", Title: "off"}) {
-		t.Fatal("开关关不应推送")
+	if recordNodeAtlasOffer(cfg, state, NodeAtlasPayload{SourceID: "789", Title: "off"}) {
+		t.Fatal("开关关不应记录")
 	}
-	if server.calls.Load() != 1 || len(state.NodeAtlasPendingList()) != 0 {
-		t.Fatal("开关关不应发请求或入队")
+	if err := SaveConfigUpdates(map[string]any{"NODEATLAS_ENABLED": false}); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestDeliverNodeAtlasFailureQueues(t *testing.T) {
-	t.Setenv("DATA_DIR", t.TempDir())
-	oldDelays := nodeAtlasRetryDelays
-	nodeAtlasRetryDelays = []time.Duration{time.Millisecond}
-	defer func() { nodeAtlasRetryDelays = oldDelays }()
-
-	server := newNATestServer(t, 100) // 一直 500
-	cfg := naTestCfg(server.URL)
-	state := LoadState()
-	payload := NodeAtlasPayload{SourceID: "999", Title: "fail"}
-	if deliverNodeAtlas(context.Background(), cfg, state, payload) {
-		t.Fatal("持续失败不应返回成功")
-	}
-	if server.calls.Load() != 2 {
-		t.Fatalf("应即时重试 1 次共 2 请求，得到 %d", server.calls.Load())
-	}
-	pending := state.NodeAtlasPendingList()
-	if len(pending) != 1 || !strings.Contains(pending[0].LastError, "500") {
-		t.Fatalf("失败应入队并记错误: %+v", pending)
-	}
-	// flush 仍失败：尝试次数累加，队列保留
-	if n := flushNodeAtlasPending(context.Background(), cfg, state); n != 0 {
-		t.Fatalf("flush 失败应返回 0，得到 %d", n)
-	}
-	if got := state.NodeAtlasPendingList()[0].Attempts; got != 1 {
-		t.Fatalf("补推尝试次数应为 1，得到 %d", got)
+	if rec := get("test-token"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("开关关 API 应 401，得到 %d", rec.Code)
 	}
 }
 
 func TestNodeAtlasConfigEnvOverrideAndSecret(t *testing.T) {
 	t.Setenv("DATA_DIR", t.TempDir())
-	// 默认：开 + 同机地址
+	// 默认：API 开
 	cfg := LoadConfig()
-	if !cfg.NodeAtlasEnabled || cfg.NodeAtlasURL != "http://127.0.0.1:9999" {
-		t.Fatalf("默认配置错误: enabled=%v url=%q", cfg.NodeAtlasEnabled, cfg.NodeAtlasURL)
+	if !cfg.NodeAtlasEnabled {
+		t.Fatalf("默认配置错误: enabled=%v", cfg.NodeAtlasEnabled)
 	}
 	// 后台保存值
 	if err := SaveConfigUpdates(map[string]any{
-		"NODEATLAS_URL":          "http://backend.example:9999",
 		"NODEATLAS_INGEST_TOKEN": "backend-token",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	cfg = LoadConfig()
-	if cfg.NodeAtlasURL != "http://backend.example:9999" || cfg.NodeAtlasToken != "backend-token" {
-		t.Fatalf("后台保存值未生效: %q %q", cfg.NodeAtlasURL, cfg.NodeAtlasToken)
+	if cfg.NodeAtlasToken != "backend-token" {
+		t.Fatalf("后台保存值未生效: %q", cfg.NodeAtlasToken)
 	}
 	// 环境变量覆盖后台保存值
-	t.Setenv("NODEATLAS_URL", "http://env.example:9999")
 	t.Setenv("NODEATLAS_INGEST_TOKEN", "env-token")
 	cfg = LoadConfig()
-	if cfg.NodeAtlasURL != "http://env.example:9999" || cfg.NodeAtlasToken != "env-token" {
-		t.Fatalf("环境变量应覆盖后台值: %q %q", cfg.NodeAtlasURL, cfg.NodeAtlasToken)
+	if cfg.NodeAtlasToken != "env-token" {
+		t.Fatalf("环境变量应覆盖后台值: %q", cfg.NodeAtlasToken)
 	}
 	// Token 在后台字段中不回显明文，只标已设置
 	for _, f := range cfg.EditableFields() {
@@ -318,27 +218,24 @@ func TestNodeAtlasAdminSettings(t *testing.T) {
 		return rec
 	}
 	body := authed("GET", "/settings/telegram", nil).Body.String()
-	for _, want := range []string{"NodeAtlas 推送", "NODEATLAS_ENABLED",
-		"NODEATLAS_URL", "NODEATLAS_INGEST_TOKEN", "http://127.0.0.1:9999"} {
+	for _, want := range []string{"Token设置", "NODEATLAS_ENABLED",
+		"NODEATLAS_INGEST_TOKEN", "/api/offers", "添加 Token", "删除 Token"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Telegram 设置页缺 %q", want)
 		}
 	}
 	// 保存 NodeAtlas 设置（scope 含两组，模拟页面表单）
 	rec = authed("POST", "/settings/telegram", url.Values{
-		"_scope":                 {"Telegram 推送,NodeAtlas 推送"},
+		"_scope":                 {"Telegram 推送,Token设置"},
 		"NODEATLAS_ENABLED":      {"on"},
-		"NODEATLAS_URL":          {"http://172.17.0.1:9999"},
 		"NODEATLAS_INGEST_TOKEN": {"saved-na-token"},
 	})
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("保存应 303，得到 %d", rec.Code)
 	}
 	cfg := LoadConfig()
-	if !cfg.NodeAtlasEnabled || cfg.NodeAtlasURL != "http://172.17.0.1:9999" ||
-		cfg.NodeAtlasToken != "saved-na-token" {
-		t.Fatalf("保存后配置错误: enabled=%v url=%q token=%q",
-			cfg.NodeAtlasEnabled, cfg.NodeAtlasURL, cfg.NodeAtlasToken)
+	if !cfg.NodeAtlasEnabled || cfg.NodeAtlasToken != "saved-na-token" {
+		t.Fatalf("保存后配置错误: enabled=%v token=%q", cfg.NodeAtlasEnabled, cfg.NodeAtlasToken)
 	}
 	// 页面不回显 Token 明文
 	body = authed("GET", "/settings/telegram", nil).Body.String()
@@ -350,7 +247,7 @@ func TestNodeAtlasAdminSettings(t *testing.T) {
 	}
 }
 
-// TestScanOncePushesTelegramAndNodeAtlas 引擎集成：TG 与 NA 各推一份，
+// TestScanOncePushesTelegramAndNodeAtlas 引擎集成：TG 推一份、优惠记入 API feed，
 // 第二轮全部去重不重复推。
 func TestScanOncePushesTelegramAndNodeAtlas(t *testing.T) {
 	t.Setenv("DATA_DIR", t.TempDir())
@@ -372,9 +269,7 @@ func TestScanOncePushesTelegramAndNodeAtlas(t *testing.T) {
 			return textResponse(404, "not found"), nil
 		},
 	}, &attempts)
-	server := newNATestServer(t, 0)
 	cfg := testCfg()
-	cfg.NodeAtlasURL = server.URL
 	cfg.NodeAtlasToken = "test-ingest-token"
 	state := LoadState()
 	em := &ExitManager{Cfg: cfg, State: state, Factory: factory}
@@ -387,11 +282,13 @@ func TestScanOncePushesTelegramAndNodeAtlas(t *testing.T) {
 	if result.Pushed != 2 || telegramCalls.Load() != 2 {
 		t.Fatalf("TG 应推 2 条: %+v telegram=%d", result, telegramCalls.Load())
 	}
-	if result.NodeAtlasPushed != 2 || server.calls.Load() != 2 {
-		t.Fatalf("NodeAtlas 应推 2 条: %+v na=%d", result, server.calls.Load())
+	if result.NodeAtlasPushed != 2 {
+		t.Fatalf("优惠 API 应记 2 条: %+v", result)
 	}
 	ids := map[string]bool{}
-	for _, p := range server.payloads {
+	records, _ := state.OffersSince(0, 100)
+	for _, rec := range records {
+		p := rec.Payload
 		ids[p.SourceID] = true
 		if p.SourceURL == "" || p.Title == "" {
 			t.Errorf("payload 缺 source_url/title: %+v", p)
@@ -405,13 +302,12 @@ func TestScanOncePushesTelegramAndNodeAtlas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Pushed != 0 || telegramCalls.Load() != 2 || server.calls.Load() != 2 {
-		t.Fatalf("第二轮不应重复推送: %+v telegram=%d na=%d",
-			result, telegramCalls.Load(), server.calls.Load())
+	if result.Pushed != 0 || telegramCalls.Load() != 2 || result.NodeAtlasPushed != 0 {
+		t.Fatalf("第二轮不应重复推送: %+v telegram=%d", result, telegramCalls.Load())
 	}
 }
 
-// TestCheckRepliesPushesNodeAtlasUpdate 回帖补推同步推 NA 更新（同 source_id）。
+// TestCheckRepliesPushesNodeAtlasUpdate 回帖补推同步更新 feed（同 source_id）。
 func TestCheckRepliesPushesNodeAtlasUpdate(t *testing.T) {
 	t.Setenv("DATA_DIR", t.TempDir())
 	var telegramCalls atomic.Int32
@@ -428,9 +324,7 @@ func TestCheckRepliesPushesNodeAtlasUpdate(t *testing.T) {
 			return textResponse(404, "not found"), nil
 		},
 	}, &attempts)
-	server := newNATestServer(t, 0)
 	cfg := testCfg()
-	cfg.NodeAtlasURL = server.URL
 	cfg.NodeAtlasToken = "test-ingest-token"
 	state := LoadState()
 	post := Post{ID: "123", Title: "GreenCloud Black Friday",
@@ -460,10 +354,11 @@ func TestCheckRepliesPushesNodeAtlasUpdate(t *testing.T) {
 	if n != 1 || telegramCalls.Load() != 1 {
 		t.Fatalf("回帖应补推 TG 1 条: n=%d telegram=%d", n, telegramCalls.Load())
 	}
-	if server.calls.Load() != 1 {
-		t.Fatalf("回帖更新应推 NA 1 条，得到 %d", server.calls.Load())
+	records, _ := state.OffersSince(0, 100)
+	if len(records) != 1 {
+		t.Fatalf("回帖更新应记入 feed 1 条，得到 %d", len(records))
 	}
-	p := server.payloads[0]
+	p := records[0].Payload
 	if p.SourceID != "123" || p.Price != "24" || p.PricePeriod != "year" ||
 		p.Currency != "USD" || p.Coupon != "GCFLASH" {
 		t.Fatalf("回帖 NA payload 错误: %+v", p)
