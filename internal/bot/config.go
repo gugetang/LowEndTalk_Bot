@@ -306,6 +306,13 @@ func LoadConfig() *Config {
 	return cfg
 }
 
+// NodeAtlasTokenEnvLocked 报告 Ingest Token 是否被环境变量锁定：
+// NODEATLAS_INGEST_TOKEN 非空时优先覆盖后台保存值，后台生成不生效，
+// 删除也只清后台保存值、不改变当前生效 Token。
+func NodeAtlasTokenEnvLocked() bool {
+	return strings.TrimSpace(os.Getenv("NODEATLAS_INGEST_TOKEN")) != ""
+}
+
 var configMu sync.Mutex
 
 // SaveConfigUpdates 把更新合并写入 config.json（保留文件中其它键）。

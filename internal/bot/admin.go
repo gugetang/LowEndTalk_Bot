@@ -7,6 +7,7 @@ package bot
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -56,6 +57,8 @@ func NewAdminHandler() http.Handler {
 	mux.HandleFunc("GET /settings/telegram", requireAuth(settingsPage("telegram", []string{"Telegram 推送", "NodeAtlas 推送"})))
 	mux.HandleFunc("POST /settings/telegram", requireAuth(handleSettingsSave))
 	mux.HandleFunc("POST /settings/telegram/test", requireAuth(handleTelegramTest))
+	mux.HandleFunc("POST /settings/telegram/nodeatlas-token/generate", requireAuth(handleNodeAtlasTokenGenerate))
+	mux.HandleFunc("POST /settings/telegram/nodeatlas-token/delete", requireAuth(handleNodeAtlasTokenDelete))
 	mux.HandleFunc("GET /settings/scan", requireAuth(settingsPage("scan", []string{"扫描"})))
 	mux.HandleFunc("POST /settings/scan", requireAuth(handleSettingsSave))
 	mux.HandleFunc("GET /logs", requireAuth(handleLogsPage))
@@ -440,6 +443,14 @@ var settingsTitles = map[string]string{
 
 func settingsPage(active string, groups []string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		renderSettingsPage(w, r, active, groups, "")
+	}
+}
+
+// renderSettingsPage 渲染设置页；nodeAtlasExtra 为 NodeAtlas 卡片内的一次性
+// 附加内容（如刚生成的 Token，只在生成响应里出现，不进 URL/不回显）。
+func renderSettingsPage(w http.ResponseWriter, r *http.Request, active string, groups []string, nodeAtlasExtra string) {
+	{
 		cfg := LoadConfig()
 		byGroup := map[string][]FieldMeta{}
 		for _, f := range cfg.EditableFields() {
@@ -447,7 +458,11 @@ func settingsPage(active string, groups []string) http.HandlerFunc {
 		}
 		var b strings.Builder
 		b.WriteString(flashHTML(r))
-		b.WriteString(`<form method="post" action="` + esc(r.URL.Path) + `">`)
+		formPath := r.URL.Path
+		if active == "telegram" {
+			formPath = "/settings/telegram"
+		}
+		b.WriteString(`<form method="post" action="` + esc(formPath) + `">`)
 		b.WriteString(`<input type="hidden" name="_scope" value="` + esc(strings.Join(groups, ",")) + `">`)
 		baseURL := ""
 		for _, f := range cfg.EditableFields() {
@@ -462,7 +477,9 @@ func settingsPage(active string, groups []string) http.HandlerFunc {
 			}
 			b.WriteString(`</div>`)
 			if group == "NodeAtlas 推送" {
-				b.WriteString(`<p class="muted">提取结果同步推一份到 NodeAtlas（POST 地址 + /api/ingest/let）。未填 Token 时先入待推队列，填好后自动补推；环境变量 NODEATLAS_URL / NODEATLAS_INGEST_TOKEN 优先于此处保存值。Docker 部署时地址填宿主机网桥 IP（如 http://172.17.0.1:9999），容器内 127.0.0.1 不是宿主机。</p>`)
+				b.WriteString(nodeAtlasTokenHTML(cfg))
+				b.WriteString(nodeAtlasExtra)
+				b.WriteString(`<p class="muted">提取结果同步推一份到 NodeAtlas（POST 地址 + /api/ingest/let）。未填 Token 时先入待推队列，填好后自动补推；环境变量 NODEATLAS_URL / NODEATLAS_INGEST_TOKEN 优先于此处保存值。Docker 部署时地址填宿主机网桥 IP（如 http://172.17.0.1:9999），容器内 127.0.0.1 不是宿主机。Token 输入框留空保存不修改；「生成 Token」直接保存新值并只显示一次，「删除 Token」清空保存值，两者都不保存本页其它未保存修改。</p>`)
 			}
 			if i == len(groups)-1 {
 				// 保存按钮在卡片右下角（所有设置页统一）；Telegram 页另加测试按钮。
@@ -761,6 +778,97 @@ func handleTelegramTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectMsg(w, r, "/settings/telegram", "测试消息已发送，请查看 Telegram")
+}
+
+// --- NodeAtlas Ingest Token 管理 ---
+
+// nodeAtlasTokenHTML 渲染 NodeAtlas 卡片内的 Token 状态与生成/删除按钮。
+// 按钮用 formaction 提交到专用端点，立即生效，不保存本页其它未保存修改。
+func nodeAtlasTokenHTML(cfg *Config) string {
+	locked := NodeAtlasTokenEnvLocked()
+	status := "Token 状态：未设置"
+	switch {
+	case locked:
+		status = "Token 状态：已设置（环境变量，env 锁定）"
+	case cfg.NodeAtlasToken != "":
+		status = "Token 状态：已设置（后台保存，留空不修改）"
+	}
+	genDisabled, delDisabled := "", ""
+	if locked {
+		genDisabled = " disabled"
+	}
+	if !locked && cfg.NodeAtlasToken == "" {
+		delDisabled = " disabled"
+	}
+	delConfirm := "确认删除已保存的 NodeAtlas Token？删除后推送将入待推队列，直到重新填入或生成。"
+	if locked {
+		delConfirm = "环境变量已锁定：删除只清空后台保存值，当前环境变量 Token 仍生效。确认清空后台保存值？"
+	}
+	var b strings.Builder
+	if locked {
+		b.WriteString(`<p class="flash token-warn">环境变量 NODEATLAS_INGEST_TOKEN 已设置并优先覆盖后台保存值（env 锁定）：「生成 Token」不生效；「删除 Token」只清空后台保存值，不会改变当前生效 Token。要改用后台管理，请先移除部署环境变量并重建容器。</p>`)
+	}
+	b.WriteString(`<div class="actions token-actions"><span class="muted">` + esc(status) + `</span>` +
+		`<button type="submit" formaction="/settings/telegram/nodeatlas-token/generate" formnovalidate` + genDisabled +
+		` onclick="return confirm('生成新 Token 将直接保存并覆盖现有 Token，旧 Token 立即失效。确认生成？')">生成 Token</button>` +
+		`<button class="danger" type="submit" formaction="/settings/telegram/nodeatlas-token/delete" formnovalidate` + delDisabled +
+		` onclick="return confirm('` + delConfirm + `')">删除 Token</button></div>`)
+	return b.String()
+}
+
+// nodeAtlasTokenOnceHTML 一次性显示刚生成的 Token（可复制），之后不回显。
+func nodeAtlasTokenOnceHTML(token string) string {
+	return `<div class="token-once" role="status"><p><strong>新 Token 已生成并保存，只显示这一次。</strong>请立即复制到 NodeAtlas 侧；刷新或离开本页后不再回显，丢失只能重新生成。</p>` +
+		`<div class="token-row"><input id="nodeatlas-new-token" readonly value="` + esc(token) +
+		`" autocomplete="off" spellcheck="false"><button type="button" onclick="copyNodeAtlasToken(this)">复制</button></div></div>` +
+		`<script>function copyNodeAtlasToken(btn){var i=document.getElementById('nodeatlas-new-token');i.select();i.setSelectionRange(0,i.value.length);function done(){btn.textContent='已复制'}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(i.value).then(done).catch(function(){document.execCommand('copy');done()})}else{document.execCommand('copy');done()}}</script>`
+}
+
+// generateNodeAtlasToken 生成随机 32 字节 hex Token（64 个十六进制字符）。
+func generateNodeAtlasToken() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+// handleNodeAtlasTokenGenerate 生成并直接保存新 Token，一次性显示可复制。
+// Token 只出现在本次响应正文（no-store），不进重定向 URL，之后不回显。
+func handleNodeAtlasTokenGenerate(w http.ResponseWriter, r *http.Request) {
+	if NodeAtlasTokenEnvLocked() {
+		redirectMsg(w, r, "/settings/telegram",
+			"环境变量 NODEATLAS_INGEST_TOKEN 已锁定（env 锁定），生成不生效：请先移除环境变量并重建容器，再用后台生成")
+		return
+	}
+	token, err := generateNodeAtlasToken()
+	if err != nil {
+		redirectMsg(w, r, "/settings/telegram", "生成 Token 失败: "+err.Error())
+		return
+	}
+	if err := SaveConfigUpdates(map[string]any{"NODEATLAS_INGEST_TOKEN": token}); err != nil {
+		redirectMsg(w, r, "/settings/telegram", "保存 Token 失败: "+err.Error())
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	renderSettingsPage(w, r, "telegram",
+		[]string{"Telegram 推送", "NodeAtlas 推送"}, nodeAtlasTokenOnceHTML(token))
+}
+
+// handleNodeAtlasTokenDelete 清空后台保存的 Token。env 锁定时当前生效值
+// 来自环境变量，删除对当前生效 Token 不生效，明确提示。
+func handleNodeAtlasTokenDelete(w http.ResponseWriter, r *http.Request) {
+	locked := NodeAtlasTokenEnvLocked()
+	if err := SaveConfigUpdates(map[string]any{"NODEATLAS_INGEST_TOKEN": ""}); err != nil {
+		redirectMsg(w, r, "/settings/telegram", "删除 Token 失败: "+err.Error())
+		return
+	}
+	if locked {
+		redirectMsg(w, r, "/settings/telegram",
+			"已清空后台保存的 Token，但环境变量 NODEATLAS_INGEST_TOKEN 仍锁定生效，当前 Token 未改变（删除对当前生效值不生效）")
+		return
+	}
+	redirectMsg(w, r, "/settings/telegram", "NodeAtlas Token 已删除")
 }
 
 // --- 出口管理 ---
@@ -1211,6 +1319,14 @@ form.inline{display:inline-block;margin-right:6px}
 .actions{margin:12px 0 2px;display:flex;gap:8px;flex-wrap:wrap}
 .actions-right{justify-content:flex-end}
 .flash{background:var(--hover);border:1px solid var(--input-border);border-left:3px solid var(--focus);padding:10px 14px;border-radius:6px;margin:0 0 16px}
+button:disabled{opacity:.45;cursor:not-allowed}
+.token-actions{align-items:center}
+.token-warn{border-left-color:var(--err);margin:12px 0 0}
+.token-once{border:1px solid var(--primary-border);background:var(--hover);border-radius:8px;padding:12px 14px;margin:12px 0}
+.token-once p{margin:0 0 10px}
+.token-row{display:flex;gap:8px}
+.token-row input{margin-top:0;min-width:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.token-row button{flex:none}
 h3{font-size:13px;margin:18px 0 4px;font-weight:600;color:var(--text-head)}
 .proxy-switch{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px}
 .switch{display:flex;align-items:center;gap:10px;margin:0;cursor:pointer;color:var(--text-strong);font-size:14px}
