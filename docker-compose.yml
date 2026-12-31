@@ -17,6 +17,10 @@ services:
       # Telegram 推送
       # TG_BOT_TOKEN: "123456:ABC..."
       # TG_CHAT_ID: "@your_channel"
+      # NodeAtlas 推送（可选；地址填宿主机网桥 IP，Token 与 NodeAtlas 侧一致；
+      # 环境变量优先于后台保存值，也可在后台 Telegram 页填）
+      # NODEATLAS_URL: "http://172.17.0.1:9999"
+      # NODEATLAS_INGEST_TOKEN: ""
       # 出口代理（可选，多个用逗号分隔；部署机 IP 被 Cloudflare 拦时填）
       # EXIT_PROXIES: "socks5://user:pass@host:1080,http://host:8080"
       TZ: Asia/Shanghai

@@ -53,7 +53,7 @@ func NewAdminHandler() http.Handler {
 	mux.HandleFunc("POST /settings", requireAuth(handleSettingsSave))
 	mux.HandleFunc("GET /settings/ai", requireAuth(settingsPage("ai", []string{"AI 提取"})))
 	mux.HandleFunc("POST /settings/ai", requireAuth(handleSettingsSave))
-	mux.HandleFunc("GET /settings/telegram", requireAuth(settingsPage("telegram", []string{"Telegram 推送"})))
+	mux.HandleFunc("GET /settings/telegram", requireAuth(settingsPage("telegram", []string{"Telegram 推送", "NodeAtlas 推送"})))
 	mux.HandleFunc("POST /settings/telegram", requireAuth(handleSettingsSave))
 	mux.HandleFunc("POST /settings/telegram/test", requireAuth(handleTelegramTest))
 	mux.HandleFunc("GET /settings/scan", requireAuth(settingsPage("scan", []string{"扫描"})))
@@ -461,11 +461,14 @@ func settingsPage(active string, groups []string) http.HandlerFunc {
 				b.WriteString(fieldHTMLWithBase(f, baseURL))
 			}
 			b.WriteString(`</div>`)
+			if group == "NodeAtlas 推送" {
+				b.WriteString(`<p class="muted">提取结果同步推一份到 NodeAtlas（POST 地址 + /api/ingest/let）。未填 Token 时先入待推队列，填好后自动补推；环境变量 NODEATLAS_URL / NODEATLAS_INGEST_TOKEN 优先于此处保存值。Docker 部署时地址填宿主机网桥 IP（如 http://172.17.0.1:9999），容器内 127.0.0.1 不是宿主机。</p>`)
+			}
 			if i == len(groups)-1 {
 				// 保存按钮在卡片右下角（所有设置页统一）；Telegram 页另加测试按钮。
 				b.WriteString(`<div class="actions actions-right">`)
 				if active == "telegram" {
-					b.WriteString(`<button type="submit" formaction="/settings/telegram/test">测试</button>`)
+					b.WriteString(`<button type="submit" formaction="/settings/telegram/test">测试 Telegram</button>`)
 				}
 				b.WriteString(`<button class="primary" type="submit">保存设置</button></div>`)
 			}

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"sort"
 	"sync"
 	"time"
 )
@@ -58,6 +59,14 @@ type HealthResult struct {
 	CheckedAt string `json:"checked_at"`
 }
 
+// NodeAtlasPending 是一条待补推的 NodeAtlas payload（推送失败/未配置时入队）。
+type NodeAtlasPending struct {
+	Payload   NodeAtlasPayload `json:"payload"`
+	QueuedAt  string           `json:"queued_at"`
+	Attempts  int              `json:"attempts,omitempty"`
+	LastError string           `json:"last_error,omitempty"`
+}
+
 type stateData struct {
 	Pushed      map[string]PushedRecord  `json:"pushed"`
 	Seen        map[string]SeenRecord    `json:"seen"`
@@ -68,6 +77,10 @@ type stateData struct {
 	Health      map[string]*HealthResult `json:"health"`
 	RRCounter   int                      `json:"rr_counter"`
 	ReplyPushed map[string]string        `json:"reply_pushed,omitempty"` // 回复内容哈希 -> 补推时间
+	// NodeAtlasPushed: source_id -> 已成功推送 payload 的内容哈希（去重）
+	NodeAtlasPushed map[string]string `json:"nodeatlas_pushed,omitempty"`
+	// NodeAtlasPending: source_id -> 待补推 payload（同 id 新内容覆盖旧的）
+	NodeAtlasPending map[string]NodeAtlasPending `json:"nodeatlas_pending,omitempty"`
 }
 
 // State 是线程安全的状态存储。
@@ -81,12 +94,14 @@ type State struct {
 func LoadState() *State {
 	s := &State{path: statePath()}
 	s.data = stateData{
-		Pushed:      map[string]PushedRecord{},
-		Seen:        map[string]SeenRecord{},
-		Failures:    map[string]int{},
-		NextRetry:   map[string]string{},
-		Health:      map[string]*HealthResult{},
-		ReplyPushed: map[string]string{},
+		Pushed:           map[string]PushedRecord{},
+		Seen:             map[string]SeenRecord{},
+		Failures:         map[string]int{},
+		NextRetry:        map[string]string{},
+		Health:           map[string]*HealthResult{},
+		ReplyPushed:      map[string]string{},
+		NodeAtlasPushed:  map[string]string{},
+		NodeAtlasPending: map[string]NodeAtlasPending{},
 	}
 	s.Reload()
 	return s
@@ -121,6 +136,12 @@ func (s *State) Reload() {
 	}
 	if d.ReplyPushed != nil {
 		s.data.ReplyPushed = d.ReplyPushed
+	}
+	if d.NodeAtlasPushed != nil {
+		s.data.NodeAtlasPushed = d.NodeAtlasPushed
+	}
+	if d.NodeAtlasPending != nil {
+		s.data.NodeAtlasPending = d.NodeAtlasPending
 	}
 	s.data.History = d.History
 	s.data.Engine = d.Engine
@@ -380,5 +401,101 @@ func (s *State) UpdateReplyBaseline(postID, lastComment, author string) {
 		record.Author = author
 	}
 	s.data.Pushed[postID] = record
+	s.saveLocked()
+}
+
+// --- NodeAtlas 推送去重与待推队列 ---
+
+const nodeAtlasPendingLimit = 100 // 待推队列上限，超出丢最旧的
+
+// NodeAtlasHashOf 返回某 source_id 已成功推送 payload 的哈希（未推过为空）。
+func (s *State) NodeAtlasHashOf(sourceID string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.data.NodeAtlasPushed[sourceID]
+}
+
+// MarkNodeAtlasPushed 记录已成功推送并移出待推队列。
+func (s *State) MarkNodeAtlasPushed(sourceID, hash string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.data.NodeAtlasPushed == nil {
+		s.data.NodeAtlasPushed = map[string]string{}
+	}
+	s.data.NodeAtlasPushed[sourceID] = hash
+	delete(s.data.NodeAtlasPending, sourceID)
+	s.saveLocked()
+}
+
+// QueueNodeAtlas 把 payload 入待推队列：同 source_id 新内容覆盖旧的
+// （保留首次入队时间与尝试次数）；队列超上限丢最旧的。
+func (s *State) QueueNodeAtlas(payload NodeAtlasPayload, lastError string) {
+	if payload.SourceID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.data.NodeAtlasPending == nil {
+		s.data.NodeAtlasPending = map[string]NodeAtlasPending{}
+	}
+	item, exists := s.data.NodeAtlasPending[payload.SourceID]
+	if !exists {
+		item.QueuedAt = nowISO()
+	}
+	item.Payload = payload
+	item.LastError = lastError
+	s.data.NodeAtlasPending[payload.SourceID] = item
+	for len(s.data.NodeAtlasPending) > nodeAtlasPendingLimit {
+		oldestID, oldestAt := "", ""
+		for id, it := range s.data.NodeAtlasPending {
+			if id == payload.SourceID {
+				continue
+			}
+			if oldestID == "" || it.QueuedAt < oldestAt {
+				oldestID, oldestAt = id, it.QueuedAt
+			}
+		}
+		if oldestID == "" {
+			break
+		}
+		delete(s.data.NodeAtlasPending, oldestID)
+	}
+	s.saveLocked()
+}
+
+// NodeAtlasPendingList 返回待推队列副本（按入队时间旧到新）。
+func (s *State) NodeAtlasPendingList() []NodeAtlasPending {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]NodeAtlasPending, 0, len(s.data.NodeAtlasPending))
+	for _, item := range s.data.NodeAtlasPending {
+		out = append(out, item)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].QueuedAt < out[j].QueuedAt })
+	return out
+}
+
+// DropNodeAtlasPending 移出待推队列（已推/过期时用）。
+func (s *State) DropNodeAtlasPending(sourceID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.data.NodeAtlasPending[sourceID]; !ok {
+		return
+	}
+	delete(s.data.NodeAtlasPending, sourceID)
+	s.saveLocked()
+}
+
+// RecordNodeAtlasAttempt 记录一次补推失败（尝试次数+最近错误）。
+func (s *State) RecordNodeAtlasAttempt(sourceID, lastError string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	item, ok := s.data.NodeAtlasPending[sourceID]
+	if !ok {
+		return
+	}
+	item.Attempts++
+	item.LastError = lastError
+	s.data.NodeAtlasPending[sourceID] = item
 	s.saveLocked()
 }

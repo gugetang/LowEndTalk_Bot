@@ -5,6 +5,7 @@ package bot
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -21,6 +22,7 @@ type ScanResult struct {
 	Pushed          int
 	Repushed        int
 	ReplyPushed     int
+	NodeAtlasPushed int // 本轮成功推 NodeAtlas 条数（含待推补推）
 	SkippedOld      int
 	SkippedNonOffer int
 	SkippedRetry    int // 退避未到期跳过
@@ -30,8 +32,8 @@ type ScanResult struct {
 }
 
 func (r *ScanResult) String() string {
-	return fmt.Sprintf("列表 %d 帖，窗口内 %d，推送 %d，重推 %d，回帖补推 %d，过期跳过 %d，非优惠跳过 %d，退避跳过 %d，失败 %d，被拦截=%v，出口=%s",
-		r.Found, r.Recent, r.Pushed, r.Repushed, r.ReplyPushed, r.SkippedOld, r.SkippedNonOffer,
+	return fmt.Sprintf("列表 %d 帖，窗口内 %d，推送 %d，重推 %d，回帖补推 %d，NodeAtlas %d，过期跳过 %d，非优惠跳过 %d，退避跳过 %d，失败 %d，被拦截=%v，出口=%s",
+		r.Found, r.Recent, r.Pushed, r.Repushed, r.ReplyPushed, r.NodeAtlasPushed, r.SkippedOld, r.SkippedNonOffer,
 		r.SkippedRetry, r.Failed, r.Blocked, r.ExitUsed)
 }
 
@@ -50,6 +52,10 @@ func ScanOnce(ctx context.Context, cfg *Config, state *State, em *ExitManager, o
 	}
 	result := &ScanResult{}
 	state.Reload() // 读最新健康标记
+	if !opts.DryRun {
+		// 先补推 NodeAtlas 待推队列（失败/未配置时入队的），不影响本轮扫描
+		result.NodeAtlasPushed += flushNodeAtlasPending(ctx, cfg, state)
+	}
 
 	posts, exitUsed, blocked, err := collectPosts(ctx, cfg, em, now)
 	result.ExitUsed = exitUsed
@@ -301,13 +307,14 @@ func pageAllStale(posts []Post, days int, now time.Time) bool {
 
 // postOutcome 是单帖处理结果，由汇总协程统一计数（并发安全）。
 type postOutcome struct {
-	post        Post
-	pushed      bool
-	repushed    bool
-	replyPushed int
-	old         bool
-	nonOffer    bool
-	err         error
+	post            Post
+	pushed          bool
+	repushed        bool
+	replyPushed     int
+	nodeAtlasPushed bool
+	old             bool
+	nonOffer        bool
+	err             error
 }
 
 // runJobs 并发处理帖子：DETAIL_CONCURRENCY 个 worker，详情请求前随机抖动间隔。
@@ -378,9 +385,15 @@ func runJobs(ctx context.Context, cfg *Config, state *State, em *ExitManager,
 			result.Repushed++
 			result.Pushed++
 			result.ReplyPushed += outcome.replyPushed
+			if outcome.nodeAtlasPushed {
+				result.NodeAtlasPushed++
+			}
 		case outcome.pushed:
 			result.Pushed++
 			result.ReplyPushed += outcome.replyPushed
+			if outcome.nodeAtlasPushed {
+				result.NodeAtlasPushed++
+			}
 		case outcome.replyPushed > 0:
 			result.ReplyPushed += outcome.replyPushed
 		case outcome.old:
@@ -491,6 +504,10 @@ func processPost(ctx context.Context, cfg *Config, state *State, em *ExitManager
 	message := FormatMessage(post, info)
 	if opts.DryRun {
 		fmt.Printf("\n===== [dry-run] 帖子 %s（AI 来源: %s）=====\n%s\n", post.ID, info.Source, message)
+		if cfg.NodeAtlasEnabled {
+			payloadJSON, _ := json.Marshal(buildNodeAtlasPayload(post, info, detail))
+			fmt.Printf("[dry-run] NodeAtlas payload: %s\n", payloadJSON)
+		}
 		outcome.pushed = true
 		return outcome
 	}
@@ -518,6 +535,9 @@ func processPost(ctx context.Context, cfg *Config, state *State, em *ExitManager
 		}
 		state.UpdateReplyBaseline(post.ID, maxID, author)
 	}
+	// 同步推一份 NodeAtlas（失败入待推队列，不影响 Telegram 结果）
+	outcome.nodeAtlasPushed = deliverNodeAtlas(ctx, cfg, state,
+		buildNodeAtlasPayload(post, info, detail))
 	outcome.pushed = true
 	if outcome.repushed {
 		log.Printf("已重推编辑帖子 %s: %s", post.ID, post.Title)

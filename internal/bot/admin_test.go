@@ -344,7 +344,7 @@ func TestTelegramSettingsTestButton(t *testing.T) {
 		}
 	}
 	tgBody := authed("GET", "/settings/telegram", nil).Body.String()
-	if !strings.Contains(tgBody, `formaction="/settings/telegram/test">测试</button>`) {
+	if !strings.Contains(tgBody, `formaction="/settings/telegram/test">测试 Telegram</button>`) {
 		t.Fatal("Telegram 页应有测试按钮")
 	}
 

@@ -16,6 +16,7 @@
 - **非优惠过滤**：`SKIP_NON_OFFER=true`（默认）时，AI 判定 `is_offer=false`（求助/讨论帖）或标题明确求助（`[Request]`、`looking for` 等）的帖子跳过推送；AI 提取结果需商家/价格/套餐至少两项非空才合格，不合格自动重试/换备用模型，全部不合格降级纯文本提取。
 - **提取方式**（`EXTRACT_MODE`，后台「AI 设置」顶部可切换）：`auto` 自动链（默认，配了 AI Key 优先 AI 提取，没有或失败自动谷歌翻译，翻译也失败原文推送）；`ai` 仅 AI；`translate` 仅谷歌翻译（免 Key）；`none` 仅原文。翻译/原文模式用正则关键词提取价格（含折扣/续费同价/首期优惠）/CPU/内存/硬盘/带宽流量/地点/优惠码/虚拟化及 IPv4·IPv6/DDoS/快照备份/退款/面板/付款方式等高频字段，结构化展示接近 AI 线报。
 - **Telegram 推送**：HTML 格式，「购买链接」「帖子链接」隐藏链接，只推标题/商家/套餐配置/价格/优惠码/链接，正文转义并对域名 / 邮箱 / IP / `/64` 等插入零宽字符防自动跳转，可禁用链接预览。
+- **NodeAtlas 推送**（默认开，后台 Telegram 页「NodeAtlas 推送」卡片可关）：提取结果同步推一份到 NodeAtlas `POST {NODEATLAS_URL}/api/ingest/let`（header `X-Ingest-Token`，直连不走扫描出口），字段含商家/套餐/CPU/内存/硬盘/带宽/流量/地点/价格/周期/货币/优惠码/购买与帖子链接/虚拟化/正文/发布时间，缺失留空。默认地址 `http://127.0.0.1:9999`（同机部署；Docker 时填宿主机网桥 IP 如 `http://172.17.0.1:9999`）。推送失败即时重试后入持久化待推队列、每轮扫描自动补推，不影响 Telegram 推送；已推 `source_id` 按内容哈希去重，回帖补推/编辑重推时同 `source_id` 更新。未填 Token 时先入队，填好后自动补推。环境变量 `NODEATLAS_URL` / `NODEATLAS_INGEST_TOKEN` 优先于后台保存值。
 - **多出口代理**：HTTP / HTTPS / SOCKS5（带账号密码），后台增删改、启用/禁用、备注；三种策略：
   - `direct_first`：直连优先，失败或被拦截切代理依次重试；
   - `round_robin`：出口间轮询；
@@ -154,9 +155,9 @@ AI 接口与 Telegram 推送固定跟随扫描出口（代理总开关关闭时�
 
 ## 配置优先级
 
-`data/config.json`（后台保存）> 环境变量（compose 的 `environment` 或 `.env`）> 默认值。全部配置项见 `.env.example`，每项均有注释。
+`data/config.json`（后台保存）> 环境变量（compose 的 `environment` 或 `.env`）> 默认值。例外：`NODEATLAS_URL` / `NODEATLAS_INGEST_TOKEN` 环境变量优先于后台保存值。全部配置项见 `.env.example`，每项均有注释。
 
 ## 数据文件
 
 - `data/config.json`：后台保存的配置与出口列表。
-- `data/state.json`：已推送/已跳过帖子 ID（去重）、推送记录正文哈希与编辑时间、失败计数与退避重试时间、推送历史、engine 状态、出口健康结果。
+- `data/state.json`：已推送/已跳过帖子 ID（去重）、推送记录正文哈希与编辑时间、失败计数与退避重试时间、推送历史、engine 状态、出口健康结果、NodeAtlas 已推哈希与待推队列。
