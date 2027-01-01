@@ -90,6 +90,7 @@ type stateData struct {
 	NodeAtlasPending map[string]NodeAtlasPending `json:"nodeatlas_pending,omitempty"`
 	// Offers: 优惠 API feed（新在后，上限 offerFeedLimit）；OfferSeq 为已分配最大 seq
 	Offers   []OfferRecord `json:"offers,omitempty"`
+	Subscribers []Subscriber `json:"subscribers,omitempty"`
 	OfferSeq int64         `json:"offer_seq,omitempty"`
 }
 
@@ -155,6 +156,9 @@ func (s *State) Reload() {
 	}
 	if d.Offers != nil {
 		s.data.Offers = d.Offers
+	}
+	if d.Subscribers != nil {
+		s.data.Subscribers = d.Subscribers
 	}
 	if d.OfferSeq > s.data.OfferSeq {
 		s.data.OfferSeq = d.OfferSeq

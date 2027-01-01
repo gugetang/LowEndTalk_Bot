@@ -113,13 +113,17 @@ func SendTelegram(ctx context.Context, cfg *Config, em *ExitManager, text string
 	if cfg.TGBotToken == "" || cfg.TGChatID == "" {
 		return fmt.Errorf("未配置 TG_BOT_TOKEN / TG_CHAT_ID")
 	}
+	return sendTelegramTo(ctx, cfg, em, cfg.TGBotToken, cfg.TGChatID, text)
+}
+
+func sendTelegramTo(ctx context.Context, cfg *Config, em *ExitManager, token, chatID, text string) error {
 	payload, _ := json.Marshal(map[string]any{
-		"chat_id":                  cfg.TGChatID,
+		"chat_id":                  chatID,
 		"text":                     text,
 		"parse_mode":               "HTML",
 		"disable_web_page_preview": cfg.TGDisableWebPreview,
 	})
-	apiURL := "https://api.telegram.org/bot" + cfg.TGBotToken + "/sendMessage"
+	apiURL := "https://api.telegram.org/bot" + token + "/sendMessage"
 	cands := em.ProxyCandidates("follow", "") // 固定跟随扫描出口
 	status, body, _, err := em.DoWithCandidates(cands, 30*time.Second, func() (*http.Request, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL, bytes.NewReader(payload))
@@ -132,7 +136,7 @@ func SendTelegram(ctx context.Context, cfg *Config, em *ExitManager, text string
 	if err != nil {
 		// 错误里可能带含 Token 的请求 URL，脱敏后再返回/展示。
 		return fmt.Errorf("Telegram 请求失败: %s",
-			strings.ReplaceAll(err.Error(), cfg.TGBotToken, "***"))
+			strings.ReplaceAll(err.Error(), token, "***"))
 	}
 	var resp struct {
 		OK          bool   `json:"ok"`

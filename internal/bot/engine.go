@@ -512,6 +512,7 @@ func processPost(ctx context.Context, cfg *Config, state *State, em *ExitManager
 		outcome.repushed = false
 		return outcome
 	}
+	pushToSubscribers(ctx, cfg, em, state, message)
 	summary := info.Summary
 	if info.Merchant != "" {
 		summary = info.Merchant + " " + info.Price

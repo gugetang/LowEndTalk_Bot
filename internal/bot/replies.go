@@ -117,6 +117,7 @@ func checkReplies(ctx context.Context, cfg *Config, state *State, em *ExitManage
 		if err := SendTelegram(ctx, cfg, em, message); err != nil {
 			return pushed, err
 		}
+		pushToSubscribers(ctx, cfg, em, state, message)
 		state.MarkReplyPushed(hash, post.ID, "活动更新："+post.Title, post.URL,
 			info.Merchant+" "+info.Price)
 		// 回帖更新同步记入优惠 API feed：同 source_id 更新，发布时间保留首帖的
