@@ -897,15 +897,14 @@ func exitsSectionHTML(cfg *Config) string {
 	state := LoadState()
 	on := cfg.ProxyOn()
 	var b strings.Builder
-	b.WriteString(`<div id="exits"></div><div class="card"><h2>出口代理（` +
-		strconv.Itoa(len(cfg.Exits)) + `）</h2>`)
+	b.WriteString(`<div id="exits"></div><div class="card">`)
 	checked := ""
 	if on {
 		checked = " checked"
 	}
 	b.WriteString(`<form method="post" action="/exits/proxy" class="proxy-switch">
-<label class="switch"><input type="checkbox" name="proxy_enabled"` + checked +
-		` onchange="this.form.submit()"><span class="track"></span><span>使用代理</span></label>
+<label class="switch switch-row" style="border:0;padding:0"><span>网络出口</span><input type="checkbox" name="proxy_enabled"` + checked +
+		` onchange="this.form.submit()"><span class="track"></span></label>
 <span class="muted">` + map[bool]string{
 		true:  "直连优先，失败自动切代理",
 		false: "已关闭，全部直连（出口配置保留）",
@@ -918,21 +917,20 @@ func exitsSectionHTML(cfg *Config) string {
 	if len(cfg.Exits) == 0 {
 		b.WriteString(`<p class="muted">暂无出口，抓取将直连。可在下方添加，或用环境变量 EXIT_PROXIES 设置默认出口。</p>`)
 	} else {
-		b.WriteString(`<div class="table-wrap"><table class="list exits">
-<tr><th>名称</th><th>类型</th><th>地址</th><th>出口 IP</th><th>延迟</th><th>状态</th><th>操作</th></tr>`)
+		b.WriteString(`<div class="exit-cards">`)
 		for _, e := range cfg.Exits {
 			b.WriteString(exitRowHTML(e, state.HealthOf(e.ID)))
 		}
-		b.WriteString(`</table></div>`)
+		b.WriteString(`</div>`)
 	}
 	b.WriteString(`</div>
-<div class="actions actions-right"><button type="button" id="add-exit-btn"
-onclick="var f=document.getElementById('add-exit-form');var open=f.style.display!=='none';f.style.display=open?'none':'block';this.textContent=open?'添加出口':'收起'">添加出口</button></div>
+<div class="actions actions-right" style="margin-top:10px"><button class="primary" type="button" id="add-exit-btn"
+onclick="var f=document.getElementById('add-exit-form');var open=f.style.display!=='none';f.style.display=open?'none':'block';this.textContent=open?'添加代理':'收起'">添加代理</button></div>
 <form method="post" action="/exits/add" id="add-exit-form" style="display:none"><div class="form-grid">
 <label>名称/备注<input name="note" placeholder="如 香港节点"></label>
 <label>代理地址（http/https/socks5/socks5h，可带账号密码）
 <input name="url" placeholder="socks5://user:pass@host:1080" required></label>
-<label class="check"><input type="checkbox" name="enabled" checked><span>启用</span></label>
+<label class="switch switch-row"><span>启用</span><input type="checkbox" name="enabled" checked><span class="track"></span></label>
 </div><div class="actions"><button class="primary" type="submit">添加</button></div>
 </form></div>`)
 	return b.String()
@@ -954,28 +952,28 @@ func exitRowHTML(e Exit, health *HealthResult) string {
 		}
 	}
 	var b strings.Builder
-	b.WriteString(`<tr><td><div class="exit-name">` + esc(name) + `</div><div class="muted small">` +
-		esc(e.ID) + `</div></td><td>` + esc(scheme) + `</td><td><code>` + esc(addr) +
-		`</code></td><td>` + esc(ip) + `</td><td>` + esc(latency) + `</td><td>` +
-		exitStatusHTML(e, health) + `</td><td class="row-actions">
+	b.WriteString(`<div class="exit-card"><div class="exit-head">` + exitStatusHTML(e, health) +
+		`<span class="exit-name">` + esc(name) + `</span>` + exitPillHTML(e, health) + `</div>` +
+		`<div class="muted">` + esc(scheme) + ` · ` + esc(addr) + `</div>` +
+		`<div class="exit-foot"><span class="muted">出口 IP ` + esc(ip) + ` · 延迟 ` + esc(latency) + `</span><span class="row-actions">
 <form method="post" action="/exits/test" class="inline"><input type="hidden" name="id" value="` + esc(e.ID) + `"><button type="submit">测试</button></form>
 <form method="post" action="/exits/toggle" class="inline"><input type="hidden" name="id" value="` + esc(e.ID) + `"><button type="submit">` +
 		map[bool]string{true: "禁用", false: "启用"}[e.Enabled] + `</button></form>
 <form method="post" action="/exits/delete" class="inline" onsubmit="return confirm('确认删除该出口？')"><input type="hidden" name="id" value="` + esc(e.ID) + `"><button class="danger" type="submit">删除</button></form>
-</td></tr>`)
+</span></div>`)
 
 	checked := ""
 	if e.Enabled {
 		checked = " checked"
 	}
-	b.WriteString(`<tr class="edit-row"><td colspan="7"><details><summary>编辑</summary>
+	b.WriteString(`<details><summary>编辑</summary>
 <form method="post" action="/exits/update">
 <input type="hidden" name="id" value="` + esc(e.ID) + `"><div class="form-grid">
 <label>新代理 URL（留空不修改）<input name="url" placeholder="` + esc(MaskProxyURL(e.URL)) + `"></label>
 <label>备注<input name="note" value="` + esc(e.Note) + `"></label>
-<label class="check"><input type="checkbox" name="enabled"` + checked + `><span>启用</span></label>
+<label class="switch switch-row"><span>启用</span><input type="checkbox" name="enabled"` + checked + `><span class="track"></span></label>
 </div><div class="actions"><button class="primary" type="submit">保存</button></div>
-</form></details></td></tr>`)
+</form></details></div>`)
 	return b.String()
 }
 
@@ -990,6 +988,18 @@ func proxyParts(raw string) (scheme, addr string) {
 		addr = u.User.Username() + "@" + u.Host
 	}
 	return strings.ToUpper(u.Scheme), addr
+}
+
+func exitPillHTML(e Exit, h *HealthResult) string {
+	text := "未检测"
+	if !e.Enabled {
+		text = "已禁用"
+	} else if h != nil && h.OK {
+		text = "正常"
+	} else if h != nil {
+		text = "失效"
+	}
+	return `<span class="pill" style="margin-left:8px">` + text + `</span>`
 }
 
 func exitStatusHTML(e Exit, h *HealthResult) string {
@@ -1346,14 +1356,14 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .token-row input{margin-top:0;min-width:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .token-row button{flex:none}
 h3{font-size:13px;margin:18px 0 4px;font-weight:600;color:var(--text-head)}
-.proxy-switch{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px}
+.proxy-switch{margin-bottom:14px}.proxy-switch .muted{display:block;margin-top:6px}
 .switch{display:flex;align-items:center;gap:10px;margin:0;cursor:pointer;color:var(--text-strong);font-size:14px}.switch-row{justify-content:space-between;padding:14px 2px;border-bottom:1px solid var(--border-soft);grid-column:1/-1}.switch-row .track{margin-left:auto}
 .switch input{display:none}
 .switch .track{width:44px;height:24px;border-radius:12px;background:var(--switch-track);position:relative;transition:background .15s;flex:none}
 .switch .track::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:var(--switch-knob);transition:left .15s,background .15s}
 .switch input:checked + .track{background:#2c5c40}
 .switch input:checked + .track::after{left:23px;background:#3fb96b}
-.exits-off{opacity:.45}
+.exits-off{opacity:.45}.exit-cards{display:flex;flex-direction:column;gap:12px}.exit-card{border:1px solid var(--border);border-radius:14px;padding:16px 18px}.exit-head{display:flex;align-items:center;gap:4px;margin-bottom:8px}.exit-head .exit-name{font-size:16px;font-weight:600;color:var(--text-strong)}.exit-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px}
 details summary{cursor:pointer;color:var(--muted);font-size:12px;padding:2px 0}
 /* 运行日志 */
 .log-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:12px}

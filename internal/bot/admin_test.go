@@ -68,9 +68,9 @@ func TestAdminLoginAndExitsFlow(t *testing.T) {
 	rec = authed("GET", "/settings/scan", nil)
 	body := rec.Body.String()
 	if rec.Code != http.StatusOK || !strings.Contains(body, "使用代理") ||
-		!strings.Contains(body, "出口代理") || !strings.Contains(body, "添加出口") ||
+		!strings.Contains(body, "网络出口") || !strings.Contains(body, "添加出口") ||
 		!strings.Contains(body, `id="exits"`) {
-		t.Fatalf("扫描设置应含出口代理分区: %d", rec.Code)
+		t.Fatalf("扫描设置应含网络出口分区: %d", rec.Code)
 	}
 	for _, f := range LoadConfig().EditableFields() {
 		switch f.Key {
