@@ -952,7 +952,7 @@ func exitRowHTML(e Exit, health *HealthResult) string {
 		}
 	}
 	var b strings.Builder
-	b.WriteString(`<div class="exit-card"><div class="exit-head">` + exitStatusHTML(e, health) +
+	b.WriteString(`<div class="exit-card"><div class="exit-head">` + exitDotHTML(e, health) +
 		`<span class="exit-name">` + esc(name) + `</span>` + exitPillHTML(e, health) + `</div>` +
 		`<div class="muted">` + esc(scheme) + ` · ` + esc(addr) + `</div>` +
 		`<div class="exit-foot"><span class="muted">出口 IP ` + esc(ip) + ` · 延迟 ` + esc(latency) + `</span><span class="row-actions">
@@ -962,16 +962,11 @@ func exitRowHTML(e Exit, health *HealthResult) string {
 <form method="post" action="/exits/delete" class="inline" onsubmit="return confirm('确认删除该出口？')"><input type="hidden" name="id" value="` + esc(e.ID) + `"><button class="danger" type="submit">删除</button></form>
 </span></div>`)
 
-	checked := ""
-	if e.Enabled {
-		checked = " checked"
-	}
 	b.WriteString(`<details><summary>编辑</summary>
 <form method="post" action="/exits/update">
 <input type="hidden" name="id" value="` + esc(e.ID) + `"><div class="form-grid">
-<label>新代理 URL（留空不修改）<input name="url" placeholder="` + esc(MaskProxyURL(e.URL)) + `"></label>
+<label>代理地址（留空不修改）<input name="url" placeholder="` + esc(MaskProxyURL(e.URL)) + `"></label>
 <label>备注<input name="note" value="` + esc(e.Note) + `"></label>
-<label class="switch switch-row"><span>启用</span><input type="checkbox" name="enabled"` + checked + `><span class="track"></span></label>
 </div><div class="actions"><button class="primary" type="submit">保存</button></div>
 </form></details></div>`)
 	return b.String()
@@ -988,6 +983,16 @@ func proxyParts(raw string) (scheme, addr string) {
 		addr = u.User.Username() + "@" + u.Host
 	}
 	return strings.ToUpper(u.Scheme), addr
+}
+
+func exitDotHTML(e Exit, h *HealthResult) string {
+	if e.Enabled && h != nil && h.OK {
+		return `<span class="dot dot-ok"></span>`
+	}
+	if e.Enabled && h != nil {
+		return `<span class="dot dot-bad"></span>`
+	}
+	return `<span class="dot dot-idle"></span>`
 }
 
 func exitPillHTML(e Exit, h *HealthResult) string {
@@ -1081,7 +1086,6 @@ func handleExitUpdate(w http.ResponseWriter, r *http.Request) {
 			cfg.Exits[i].URL = proxyURL
 		}
 		cfg.Exits[i].Note = strings.TrimSpace(r.FormValue("note"))
-		cfg.Exits[i].Enabled = r.FormValue("enabled") != ""
 		if err := saveExits(cfg.Exits); err != nil {
 			redirectMsg(w, r, "/settings/scan#exits", "保存失败: "+err.Error())
 			return
