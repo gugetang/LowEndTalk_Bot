@@ -476,7 +476,7 @@ func renderSettingsPage(w http.ResponseWriter, r *http.Request, active string, g
 			}
 		}
 		for i, group := range groups {
-			b.WriteString(`<div class="card"><div class="card-head"><span class="head-icon">` + groupIcon(group) + `</span><h2>` + esc(group) + `</h2></div><div class="form-grid">`)
+			b.WriteString(`<div class="card"><h2>` + esc(group) + `</h2><div class="form-grid">`)
 			for _, f := range byGroup[group] {
 				b.WriteString(fieldHTMLWithBase(f, baseURL))
 			}
@@ -521,7 +521,7 @@ func fieldHTML(f FieldMeta) string { return fieldHTMLWithBase(f, "") }
 
 // fieldHTMLWithBase 同 fieldHTML，另带当前接口地址，供模型下拉按接口联动。
 func fieldHTMLWithBase(f FieldMeta, baseURL string) string {
-	label := esc(f.Label) + ` <code>` + esc(f.Key) + `</code>`
+	label := esc(f.Label)
 	switch {
 	case f.Kind == "bool":
 		checked := ""
@@ -566,7 +566,7 @@ func fieldHTMLWithBase(f FieldMeta, baseURL string) string {
 // extractModeHTML 渲染提取方式下拉：auto / ai / translate / none。
 // 选 translate/none 时隐藏 AI 接口字段区（name 以 AI_ 开头的字段），选 auto/ai 显示。
 func extractModeHTML(f FieldMeta) string {
-	label := esc(f.Label) + ` <code>` + esc(f.Key) + `</code>`
+	label := esc(f.Label)
 	mode := f.Value
 	if mode != "ai" && mode != "translate" && mode != "none" {
 		mode = "auto"
@@ -602,7 +602,7 @@ document.addEventListener('DOMContentLoaded',extractModeSync);
 // 选预设时 JS 把值同步进 input 并隐藏它，选自定义时显示 input 填任意值。
 // 已存值不在预设里时自动选中自定义并回填；空值选中「未设置」。
 func presetSelectHTML(f FieldMeta, presets []string, placeholder string) string {
-	label := esc(f.Label) + ` <code>` + esc(f.Key) + `</code>`
+	label := esc(f.Label)
 	inPresets := false
 	for _, p := range presets {
 		if p == f.Value {
