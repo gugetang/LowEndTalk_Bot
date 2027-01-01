@@ -112,7 +112,9 @@ func handleUnsubscribe(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleHome(w http.ResponseWriter, r *http.Request) {
+	cfg := LoadConfig()
 	state := LoadState()
+	eng := state.Engine()
 	offers, _ := state.OffersSince(0, 200)
 	today := time.Now().Format("2006-01-02")
 	todayCount := 0
@@ -120,6 +122,19 @@ func handleHome(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(o.UpdatedAt, today) {
 			todayCount++
 		}
+	}
+	enabled, healthy := 0, 0
+	for _, e := range cfg.Exits {
+		if e.Enabled {
+			enabled++
+			if h := state.HealthOf(e.ID); h != nil && h.OK {
+				healthy++
+			}
+		}
+	}
+	exitText := "直连"
+	if enabled > 0 {
+		exitText = fmt.Sprintf("%d/%d 正常", healthy, enabled)
 	}
 	var cards strings.Builder
 	for i := len(offers) - 1; i >= 0 && len(offers)-i <= 50; i-- {
@@ -149,7 +164,7 @@ func handleHome(w http.ResponseWriter, r *http.Request) {
 		cards.WriteString(`<p class="muted">暂无优惠，扫描到新帖后会显示在这里。</p>`)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprintf(w, homeHTML, len(offers), todayCount, cards.String())
+	fmt.Fprintf(w, homeHTML, todayCount, eng.TotalPushed, exitText, eng.NextScanAt, cards.String())
 }
 
 func nonEmpty(vals ...string) []string {
@@ -175,7 +190,7 @@ header b{font-size:22px;flex:1}
 main{max-width:980px;margin:0 auto;padding:32px 20px}
 h1{font-size:36px;margin:0 0 10px}
 .muted{color:#829bb6}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:28px 0}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:28px 0}
 .stat{background:#fff;border:1px solid #e0ebff;border-radius:14px;padding:22px}
 .stat b{font-size:34px;display:block}
 .offer{display:flex;justify-content:space-between;gap:16px;background:#fff;border:1px solid #e0ebff;border-radius:14px;padding:18px 22px;margin-bottom:14px}
@@ -190,7 +205,7 @@ footer{color:#829bb6;padding:24px;text-align:center}
 .modal input{width:100%%;box-sizing:border-box;padding:12px;border:1px solid #e0ebff;border-radius:8px;font-size:16px}
 .modal .btn{width:100%%;margin-top:22px;padding:14px}
 #subMsg{margin-top:12px;text-align:center}
-@media(max-width:640px){.stats{grid-template-columns:1fr}h1{font-size:28px}}
+@media(max-width:640px){.stats{grid-template-columns:repeat(2,1fr)}h1{font-size:28px}}
 </style></head><body>
 <header><div class="logo">L</div><b>LowEndTalk_Bot</b>
 <button class="btn primary" onclick="document.getElementById('mask').classList.add('open')">获取通知</button>
@@ -199,10 +214,19 @@ footer{color:#829bb6;padding:24px;text-align:center}
 <h1>LET 优惠实时线报</h1>
 <p class="muted">扫描 LowEndTalk 新帖，AI 提取商家、配置、价格与优惠码，实时推送。</p>
 <div class="stats">
-<div class="stat"><b>%d</b><span class="muted">累计优惠</span></div>
-<div class="stat"><b>%d</b><span class="muted">今日新增</span></div>
-<div class="stat"><b>实时</b><span class="muted">推送方式</span></div>
+<div class="stat"><b>%d</b><span class="muted">今日推送</span></div>
+<div class="stat"><b>%d</b><span class="muted">累计推送</span></div>
+<div class="stat"><b>%s</b><span class="muted">代理出口</span></div>
+<div class="stat"><b id="countdown">--:--</b><span class="muted">下次扫描</span></div>
 </div>
+<script>
+const nextScan=Date.parse('%s');
+setInterval(()=>{const el=document.getElementById('countdown');
+  if(!nextScan){el.textContent='--:--';return}
+  let s=Math.max(0,Math.round((nextScan-Date.now())/1000));
+  el.textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%%60).padStart(2,'0');
+},1000);
+</script>
 <h2>最新优惠</h2>
 %s
 </main>
