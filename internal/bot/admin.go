@@ -476,7 +476,7 @@ func renderSettingsPage(w http.ResponseWriter, r *http.Request, active string, g
 			}
 		}
 		for i, group := range groups {
-			b.WriteString(`<div class="card"><h2>` + esc(group) + `</h2><div class="form-grid">`)
+			b.WriteString(`<div class="card"><div class="card-head"><span class="head-icon">` + groupIcon(group) + `</span><h2>` + esc(group) + `</h2></div><div class="form-grid">`)
 			for _, f := range byGroup[group] {
 				b.WriteString(fieldHTMLWithBase(f, baseURL))
 			}
@@ -504,6 +504,19 @@ func renderSettingsPage(w http.ResponseWriter, r *http.Request, active string, g
 	}
 }
 
+func groupIcon(group string) string {
+	switch group {
+	case "Telegram 推送":
+		return iconSend
+	case "Token设置":
+		return iconLayers
+	case "扫描":
+		return iconGlobe
+	default:
+		return iconChip
+	}
+}
+
 func fieldHTML(f FieldMeta) string { return fieldHTMLWithBase(f, "") }
 
 // fieldHTMLWithBase 同 fieldHTML，另带当前接口地址，供模型下拉按接口联动。
@@ -515,7 +528,7 @@ func fieldHTMLWithBase(f FieldMeta, baseURL string) string {
 		if f.Value == "true" {
 			checked = " checked"
 		}
-		return `<label class="check"><input type="checkbox" name="` + esc(f.Key) + `"` + checked + `><span>` + label + `</span></label>`
+		return `<label class="switch switch-row"><span>` + esc(f.Label) + `</span><input type="checkbox" name="` + esc(f.Key) + `"` + checked + `><span class="track"></span></label>`
 	case f.Secret:
 		placeholder := "未设置"
 		if f.IsSet {
@@ -1334,7 +1347,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .token-row button{flex:none}
 h3{font-size:13px;margin:18px 0 4px;font-weight:600;color:var(--text-head)}
 .proxy-switch{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px}
-.switch{display:flex;align-items:center;gap:10px;margin:0;cursor:pointer;color:var(--text-strong);font-size:14px}
+.switch{display:flex;align-items:center;gap:10px;margin:0;cursor:pointer;color:var(--text-strong);font-size:14px}.switch-row{justify-content:space-between;padding:14px 2px;border-bottom:1px solid var(--border-soft);grid-column:1/-1}.switch-row .track{margin-left:auto}
 .switch input{display:none}
 .switch .track{width:44px;height:24px;border-radius:12px;background:var(--switch-track);position:relative;transition:background .15s;flex:none}
 .switch .track::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:var(--switch-knob);transition:left .15s,background .15s}
