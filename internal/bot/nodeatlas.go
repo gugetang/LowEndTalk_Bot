@@ -101,8 +101,8 @@ func buildNodeAtlasPayloadAt(post Post, info *OfferInfo, detail *Detail, publish
 		price, period, currency = parsePrice(extractPrice(extractTitle, text))
 	}
 	buyURL := strings.TrimSpace(cp.OrderURL)
-	if !validHTTPURL(buyURL) {
-		buyURL = guessOrderURL(detail)
+	if !validHTTPURL(buyURL) || IsNonOrderLink(buyURL, "") {
+		buyURL = guessOrderURL(detail) // BGP/LG 类不推给 NA 作购买链接
 	}
 	published := publishedAt
 	if published.IsZero() && detail != nil {

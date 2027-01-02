@@ -657,6 +657,67 @@ var (
 	imageExtensions = []string{".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".bmp"}
 )
 
+
+// nonOrderHosts 是 BGP/ASN 查询、whois、IP 查询类站点：帖子里出现
+// 是网络信息佐证，不是订购入口，永远不作购买链接（Cloudnium 的
+// bgp.tools/as/25846 被当购买链接探针被拦提醒即此误判）。
+var nonOrderHosts = []string{
+	"bgp.tools", "bgp.he.net", "peeringdb.com", "whois.com",
+	"who.is", "ipinfo.io", "ip-api.com", "whatismyip.com",
+	"whatismyipaddress.com", "speedtest.net", "fast.com",
+	"downforeveryoneorjustme.com", "isitdownrightnow.com",
+}
+
+// nonOrderHostLabels 是子域名标签命中即非订购页：Looking Glass、
+// 测速、状态页、whois、BGP 查询。商家订购页不会挂这些子域。
+var nonOrderHostLabels = map[string]bool{
+	"lg": true, "lookingglass": true, "looking-glass": true,
+	"speedtest": true, "status": true,
+	"uptime": true, "whois": true, "bgp": true, "asn": true,
+	"traceroute": true,
+}
+
+var (
+	asnPathRe     = regexp.MustCompile(`(?i)/(as|asn)/\d+`)
+	nonOrderPathRe = regexp.MustCompile(`(?i)looking[-_ ]?glass|speed[-_ ]?test|/whois|/lg(/|$)|/status(/|$)|network[-_ ]?status`)
+	nonOrderTextRe = regexp.MustCompile(`(?i)looking glass|speed ?test|bgp (session|info|lookup)|asn lookup|whois|status page|network status|test ip|ping test`)
+)
+
+// IsNonOrderLink 判断链接是否为非订购链接（BGP/ASN 查询、
+// Looking Glass、测速/状态页、whois/IP 查询）：不作购买链接、
+// 不作配置块锚点。带明确订购信号（cart/checkout/pid=/aff）的
+// 链接不排除，避免误伤商家订购页。
+func IsNonOrderLink(rawURL, text string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	hay := strings.ToLower(rawURL)
+	for _, kw := range []string{"cart.php", "checkout", "pid=", "aff.php", "aff=", "add&pid"} {
+		if strings.Contains(hay, kw) {
+			return false
+		}
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, h := range nonOrderHosts {
+		if host == h || strings.HasSuffix(host, "."+h) {
+			return true
+		}
+	}
+	for _, label := range strings.Split(host, ".") {
+		if nonOrderHostLabels[label] {
+			return true
+		}
+	}
+	if asnPathRe.MatchString(u.Path) || nonOrderPathRe.MatchString(u.Path) {
+		return true
+	}
+	if text != "" && nonOrderTextRe.MatchString(text) {
+		return true
+	}
+	return false
+}
+
 // RankOrderLinks 给订购链接候选排序：含 cart/order/buy/billing/checkout/pid=
 // 的最优先，商家域名（与作者名相关或带路径的外链）次之；
 // 排除 LET 本站、图片直链与社交链接。
@@ -697,6 +758,9 @@ func RankOrderLinks(links []Link, author string) []Link {
 		}
 		if isSocial {
 			continue
+		}
+		if IsNonOrderLink(link.URL, link.Text) {
+			continue // BGP/LG/测速/状态/whois 类不是购买链接
 		}
 		score := 0
 		haystack := strings.ToLower(link.URL + " " + link.Text)

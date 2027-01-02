@@ -170,6 +170,9 @@ var strongOrderWords = []string{
 // isStrongOrderLink 判断链接是否像订购链接（排除 Looking Glass/状态页等
 // 商家站内普通链接，它们不能当套餐锚点）。
 func isStrongOrderLink(link Link) bool {
+	if IsNonOrderLink(link.URL, link.Text) {
+		return false // BGP/LG/测速/状态类不作配置块锚点
+	}
 	haystack := strings.ToLower(link.URL + " " + link.Text)
 	for _, kw := range strongOrderWords {
 		if strings.Contains(haystack, kw) {
@@ -192,6 +195,9 @@ func splitPlanBlocks(text string, orderLinks []Link) []planBlock {
 			b := planBlock{text: line}
 			if idx := strings.Index(line, "http"); idx >= 0 {
 				b.link = strings.TrimRight(strings.Fields(line[idx:])[0], ")）]>,")
+				if IsNonOrderLink(b.link, line) {
+					b.link = "" // 表格行里的 BGP/LG 链接不作购买链接
+				}
 			}
 			rowBlocks = append(rowBlocks, b)
 		}
@@ -394,6 +400,9 @@ func sanitizePlan(plan *OfferInfo, detail *Detail) {
 		if !found {
 			plan.Price = ""
 		}
+	}
+	if plan.OrderURL != "" && IsNonOrderLink(plan.OrderURL, "") {
+		plan.OrderURL = "" // AI 把 BGP/LG 类链接当购买链接，清除
 	}
 	if plan.OrderURL != "" {
 		found := false

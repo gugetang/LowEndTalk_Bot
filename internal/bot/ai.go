@@ -120,6 +120,9 @@ func extractAI(ctx context.Context, cfg *Config, em *ExitManager, post Post, det
 				sanitizeReplyInfo(info, detail)
 			}
 			normalizeAIPlans(info, post, detail)
+			if IsNonOrderLink(info.OrderURL, "") {
+				info.OrderURL = "" // BGP/LG 类不作购买链接，下方用排序结果补真链接
+			}
 			backfillIPFields(info, post, detail)
 			if info.OrderURL == "" {
 				info.OrderURL = guessOrderURL(detail)
@@ -375,6 +378,9 @@ func sanitizeReplyInfo(info *OfferInfo, detail *Detail) {
 		if !found {
 			info.Price = ""
 		}
+	}
+	if info.OrderURL != "" && IsNonOrderLink(info.OrderURL, "") {
+		info.OrderURL = ""
 	}
 	if info.OrderURL != "" {
 		found := false
