@@ -313,6 +313,8 @@ type Detail struct {
 	Closed      bool
 	Replies     []Reply // 本页回复（不含首帖）
 	MaxPage     int     // 详情分页最大页码，未知为 0
+	FromReply   bool    // Text 是楼主回复正文（回帖补推）：提取只认回复本身，
+	// 帖子标题仅作商家/展示背景，标题里的旧价格/旧配置不得参与提取
 }
 
 // Reply 是详情页一条回复。
@@ -441,11 +443,18 @@ func parseReplies(doc *html.Node, base *url.URL, now time.Time) []Reply {
 		})
 		if message != nil {
 			reply.Text = cleanText(renderText(message, base))
+			// 链接从整个回复容器收集，不只 Message：订购按钮/横幅链接
+			// 可能在正文 div 之外。签名/引用仍跳过，LET 站内链接排除。
 			seen := map[string]bool{}
 			var details []Link
-			collectLinks(message, base, func(link Link) {
+			collectLinks(n, base, func(link Link) {
 				if link.URL == "" || seen[link.URL] {
 					return
+				}
+				if u, err := url.Parse(link.URL); err == nil &&
+					(u.Hostname() == "lowendtalk.com" ||
+						strings.HasSuffix(u.Hostname(), ".lowendtalk.com")) {
+					return // 站内链接（作者主页/楼层锚点/反应按钮）不是优惠链接
 				}
 				seen[link.URL] = true
 				reply.Links = append(reply.Links, link.URL)
@@ -501,9 +510,11 @@ func collectLinks(n *html.Node, base *url.URL, fn func(Link)) {
 }
 
 // skipNode 判断节点是否不属于正文：script/style、签名、引用块。
+// button 不跳过：楼主回复里的订购按钮（<button><a href> 或按钮样式链接）
+// 是优惠内容的一部分，链接和文字都要抓。
 func skipNode(n *html.Node) bool {
 	switch n.Data {
-	case "script", "style", "noscript", "iframe", "form", "button":
+	case "script", "style", "noscript", "iframe", "form":
 		return true
 	}
 	for _, class := range strings.Fields(attr(n, "class")) {

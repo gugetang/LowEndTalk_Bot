@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -66,5 +67,173 @@ func TestReplyBaselineAndDedupe(t *testing.T) {
 	state = LoadState()
 	if !state.IsReplyPushed(hash) {
 		t.Fatal("重载后补推去重应保留")
+	}
+}
+
+// 楼主回复提取必须用回复新值，不能被标题里的首楼旧价格/旧配置盖掉。
+func TestReplyExtractionUsesReplyNotTitle(t *testing.T) {
+	post := Post{ID: "223853", Author: "ServerHost",
+		Title: "ServerHost Black Friday | $7/yr Linux VPS | 1 GB RAM | code OLDCODE7",
+		URL:   "https://lowendtalk.com/discussion/223853/x"}
+	reply := &Detail{FromReply: true, Author: "ServerHost",
+		Text:       "New flash drop: 4 GB RAM, 60 GB NVMe, $24/year recurring, code GCFLASH24. Order: https://host.test/cart",
+		OrderLinks: []Link{{URL: "https://host.test/cart", Text: "Order"}}}
+	info := fallbackInfo(post, reply)
+	if !strings.Contains(info.Price, "24") || strings.Contains(info.Price, "$7") {
+		t.Errorf("价格应取回复新值 $24，得到 %q", info.Price)
+	}
+	if info.Coupon != "GCFLASH24" {
+		t.Errorf("优惠码应取回复新码，得到 %q", info.Coupon)
+	}
+	if !strings.Contains(info.RAM, "4") {
+		t.Errorf("内存应取回复 4 GB，得到 %q", info.RAM)
+	}
+	if info.OrderURL != "https://host.test/cart" {
+		t.Errorf("购买链接应取回复链接，得到 %q", info.OrderURL)
+	}
+	// NodeAtlas payload 同样只从回复补齐
+	payload := buildNodeAtlasPayload(post, &OfferInfo{}, reply)
+	if payload.Price != "24" || payload.Coupon != "GCFLASH24" {
+		t.Errorf("payload 应取回复新值，得到 price=%q coupon=%q", payload.Price, payload.Coupon)
+	}
+	// 首楼提取不受影响：标题价格仍可命中
+	first := fallbackInfo(post, &Detail{Text: "Linux VPS special, order now"})
+	if !strings.Contains(first.Price, "7") {
+		t.Errorf("首楼价格应仍能取标题 $7，得到 %q", first.Price)
+	}
+}
+
+// 回复里没有新配置/价格/优惠码时，不拿标题旧内容凑数。
+func TestReplyWithoutOfferExtractsNothing(t *testing.T) {
+	post := Post{ID: "223853", Author: "ServerHost",
+		Title: "ServerHost Black Friday | $7/yr Linux VPS | 1 GB RAM",
+		URL:   "https://lowendtalk.com/discussion/223853/x"}
+	reply := &Detail{FromReply: true, Author: "ServerHost",
+		Text: "Thanks everyone, restocking soon, stay tuned!"}
+	info := fallbackInfo(post, reply)
+	if info.Price != "" || info.Coupon != "" || info.RAM != "" {
+		t.Errorf("回复无优惠不应提取到旧值: %+v", info)
+	}
+	if hasExtractedOffer(info) {
+		t.Error("回复无优惠不应判定为可推送")
+	}
+	payload := buildNodeAtlasPayload(post, &OfferInfo{}, reply)
+	if payload.Price != "" || payload.Coupon != "" {
+		t.Errorf("payload 不应补标题旧值: price=%q coupon=%q", payload.Price, payload.Coupon)
+	}
+}
+
+// AI 结果若用了标题旧价格/旧码/旧链接，校验清除；回复新值保留。
+func TestSanitizeReplyInfo(t *testing.T) {
+	reply := &Detail{FromReply: true,
+		Text:       "Flash: $24/year, code GCFLASH24",
+		OrderLinks: []Link{{URL: "https://host.test/new"}}}
+	info := &OfferInfo{Price: "$7/yr", Coupon: "OLDCODE7",
+		OrderURL: "https://host.test/old"}
+	sanitizeReplyInfo(info, reply)
+	if info.Price != "" || info.Coupon != "" || info.OrderURL != "" {
+		t.Errorf("标题旧值应被清除: %+v", info)
+	}
+	info = &OfferInfo{Price: "$24/year", Coupon: "GCFLASH24",
+		OrderURL: "https://host.test/new"}
+	sanitizeReplyInfo(info, reply)
+	if info.Price == "" || info.Coupon == "" || info.OrderURL == "" {
+		t.Errorf("回复新值应保留: %+v", info)
+	}
+}
+
+// checkReplies 集成：楼主新回复含新价格补推 1 条；同一回复去重后不重复；
+// 楼主闲聊回复不推。
+func TestCheckRepliesPushesReplyContentOnce(t *testing.T) {
+	t.Setenv("DATA_DIR", t.TempDir())
+	state := LoadState()
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	post := Post{ID: "123", Author: "GreenCloud",
+		Title: "GreenCloud Black Friday | $7/yr | 1 GB RAM",
+		URL:   "https://lowendtalk.com/discussion/123/x"}
+	state.MarkPushedMeta("123", post.Title, post.URL, "", "h", time.Time{})
+	state.UpdateReplyBaseline("123", "1001", "GreenCloud")
+	cfg := defaultConfig()
+	cfg.ExtractMode = "none"
+	cfg.PostLookbackDays = 7
+	detail := &Detail{Author: "GreenCloud", Replies: []Reply{
+		{ID: "1002", Author: "GreenCloud", PostedAt: now.Add(-time.Hour),
+			Text: "Flash drop: 4 GB RAM, $24/year, code GCFLASH24"},
+		{ID: "1003", Author: "GreenCloud", PostedAt: now.Add(-time.Minute),
+			Text: "Restocking soon, stay tuned!"},
+	}}
+	n, err := checkReplies(context.Background(), cfg, state, nil,
+		post, detail, ScanOptions{DryRun: true}, now)
+	if err != nil || n != 1 {
+		t.Fatalf("应补推 1 条，得到 n=%d err=%v", n, err)
+	}
+	// 同一回复已补推过：去重命中，不再推
+	hash := ContentHash("123", "1002", detail.Replies[0].Text)
+	state.MarkReplyPushed(hash, "123", "活动更新", post.URL, "")
+	n, err = checkReplies(context.Background(), cfg, state, nil,
+		post, detail, ScanOptions{DryRun: true}, now)
+	if err != nil || n != 0 {
+		t.Fatalf("同一回复不应重复补推，得到 n=%d err=%v", n, err)
+	}
+}
+
+// 回复含按钮链接 + 黑五促销 + 配置：链接 href、活动、配置、价格全提取。
+func TestReplyButtonLinkAndBlackFriday(t *testing.T) {
+	html := `<html><body>
+<div id="Discussion_456" class="ItemDiscussion">
+<a class="Username">HostCo</a>
+<div class="Message userContent">Regular plans inside.</div>
+</div>
+<ul>
+<li id="Comment_2001"><div class="Comment">
+<a class="Username" href="https://lowendtalk.com/profile/HostCo">HostCo</a>
+<time datetime="2027-01-02T10:00:00Z"></time>
+<div class="Message userContent">Black Friday flash sale is live!
+2 vCPU, 4 GB RAM, 60 GB NVMe, $24/year, code BF2027
+<button class="OrderBtn"><a href="https://host.test/cart.php?a=add&amp;pid=99">Order Now</a></button>
+<a class="Button Primary" href="https://host.test/black-friday">Black Friday Deals</a>
+</div>
+<div class="Signature"><a href="https://host.test/signature-old">old signature link</a></div>
+</div></li>
+</ul>
+</body></html>`
+	detail, err := ParseDetailAt([]byte(html),
+		"https://lowendtalk.com/discussion/456/hostco", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Replies) != 1 {
+		t.Fatalf("回复数=%d 期望 1", len(detail.Replies))
+	}
+	r := detail.Replies[0]
+	foundBtn := false
+	for _, l := range r.OrderLinks {
+		if strings.Contains(l.URL, "cart.php") {
+			foundBtn = true
+		}
+		if strings.Contains(l.URL, "signature-old") || strings.Contains(l.URL, "lowendtalk.com") {
+			t.Errorf("不应抓签名/站内链接: %s", l.URL)
+		}
+	}
+	if !foundBtn {
+		t.Fatalf("按钮订购链接未抓到: %+v", r.OrderLinks)
+	}
+	post := Post{ID: "456", Author: "HostCo", Title: "HostCo VPS deals",
+		URL: "https://lowendtalk.com/discussion/456/hostco"}
+	info := fallbackInfo(post, &Detail{FromReply: true, Text: r.Text,
+		Links: r.Links, OrderLinks: r.OrderLinks, Author: r.Author})
+	if !strings.Contains(info.Promo, "黑色星期五") {
+		t.Errorf("应提取黑五活动，得到 %q", info.Promo)
+	}
+	if !strings.Contains(info.Price, "24") || info.Coupon != "BF2027" ||
+		!strings.Contains(info.RAM, "4") {
+		t.Errorf("配置/价格/优惠码提取错误: %+v", info)
+	}
+	if !strings.Contains(info.OrderURL, "cart.php") {
+		t.Errorf("购买链接应为按钮链接，得到 %q", info.OrderURL)
+	}
+	msg := FormatMessage(post, info)
+	if !strings.Contains(msg, "活动：黑色星期五") {
+		t.Errorf("推送应含活动行:\n%s", msg)
 	}
 }

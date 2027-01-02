@@ -519,11 +519,15 @@ func processPost(ctx context.Context, cfg *Config, state *State, em *ExitManager
 	}
 	state.MarkPushedMeta(post.ID, post.Title, post.URL, summary, hash, detail.EditedAt)
 	if cfg.ReplyWatch {
-		// 建回帖基线：推送时已见的最大回复 ID，之后的新回复才补推
+		// 建回帖基线：推送时已见的最大回复 ID，之后的新回复才补推。
+		// 多页帖第一页的回复 ID 不是最新，拿它当基线会把末页旧回复
+		// 当新回复补推；多页时不设基线，下一轮 checkReplies 抓末页建基线。
 		maxID := ""
-		for _, r := range detail.Replies {
-			if commentIDGreater(r.ID, maxID) {
-				maxID = r.ID
+		if detail.MaxPage <= 1 {
+			for _, r := range detail.Replies {
+				if commentIDGreater(r.ID, maxID) {
+					maxID = r.ID
+				}
 			}
 		}
 		author := post.Author

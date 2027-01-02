@@ -121,6 +121,9 @@ func extractKeywords(info *OfferInfo, title, text string) {
 	if info.Extras == "" {
 		info.Extras = strings.Join(extractExtras(full2), " · ")
 	}
+	if info.Promo == "" {
+		info.Promo = extractPromo(full2)
+	}
 }
 
 // spaceUnit "20GB NVMe" -> "20 GB NVMe"
@@ -625,6 +628,36 @@ func extractExtras(text string) []string {
 		extras = append(extras, "付款:"+strings.Join(pays, "/"))
 	}
 	return extras
+}
+
+// promoPatterns 促销活动词 -> 中文标记（黑色星期五类信息也要抓到推送里）。
+var promoPatterns = []struct {
+	re    *regexp.Regexp
+	label string
+}{
+	{regexp.MustCompile(`(?i)black\s*friday`), "黑色星期五"},
+	{regexp.MustCompile(`(?i)cyber\s*monday`), "网络星期一"},
+	{regexp.MustCompile(`(?i)flash\s*(sale|drop|deal)`), "限时抢购"},
+	{regexp.MustCompile(`(?i)christmas|xmas`), "圣诞促销"},
+	{regexp.MustCompile(`(?i)new\s*year`), "新年促销"},
+	{regexp.MustCompile(`(?i)year[-\s]*end\s*sale`), "年末促销"},
+	{regexp.MustCompile(`(?i)anniversary\s*sale`), "周年庆"},
+	{regexp.MustCompile(`(?i)summer\s*sale`), "夏季促销"},
+	{regexp.MustCompile(`(?i)winter\s*sale`), "冬季促销"},
+	{regexp.MustCompile(`(?i)double\s*11|11\.11`), "双11"},
+	{regexp.MustCompile(`(?i)halloween`), "万圣节促销"},
+	{regexp.MustCompile(`(?i)valentine`), "情人节促销"},
+}
+
+// extractPromo 提取促销活动标记，多个用 · 连接，无则空。
+func extractPromo(text string) string {
+	var labels []string
+	for _, p := range promoPatterns {
+		if p.re.MatchString(text) {
+			labels = append(labels, p.label)
+		}
+	}
+	return strings.Join(labels, " · ")
 }
 
 // hasOfferKeywords 判断文本是否含配置/价格/优惠码关键词（回帖补推判定）：

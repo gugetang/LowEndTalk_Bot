@@ -30,6 +30,7 @@ type OfferInfo struct {
 	Extras   string `json:"extras"` // 附加字段（DDoS/快照/付款等），逗号分隔
 	Price    string `json:"price"`
 	Coupon   string `json:"coupon"`
+	Promo    string `json:"promo"` // 促销活动（黑色星期五/限时抢购等），没有则空
 	OrderURL string `json:"order_url"`
 	Risk     string `json:"risk"`
 	Summary  string `json:"summary"`
@@ -52,9 +53,10 @@ const aiSystemPrompt = `你是一个 VPS 优惠线报编辑。根据用户给出
   "plan": "套餐配置一句话（兜底）",
   "price": "价格与周期（如 $12/年），含原价与折后价",
   "coupon": "优惠码，没有则为空字符串",
+  "promo": "促销活动（如 黑色星期五 / 网络星期一 / 限时抢购 / 圣诞促销），没有则为空字符串",
   "order_url": "购买链接，从正文链接中选最像订购页的一个，没有则为空字符串"
 }
-只提取商家、套餐配置、价格、优惠码、购买链接，不要摘要和其它说明。所有字段用中文（专有名词可保留英文）。信息缺失的字段填空字符串，不要编造。`
+只提取商家、套餐配置、价格、优惠码、促销活动、购买链接，不要摘要和其它说明。所有字段用中文（专有名词可保留英文）。信息缺失的字段填空字符串，不要编造。`
 
 // ExtractOffer 按提取方式提取线报：
 // auto（默认）自动链：配了 AI Key 且提取成功用 AI，没有/失败谷歌翻译，
@@ -105,6 +107,9 @@ func extractAI(ctx context.Context, cfg *Config, em *ExitManager, post Post, det
 				continue // 解析失败或校验不合格：重试/换模型
 			}
 			info.Source = "ai"
+			if detail.FromReply {
+				sanitizeReplyInfo(info, detail)
+			}
 			if info.OrderURL == "" {
 				info.OrderURL = guessOrderURL(detail)
 			}
@@ -161,11 +166,22 @@ func LooksLikeOffer(title, text string) bool {
 
 func buildUserPrompt(post Post, content string, detail *Detail) string {
 	var b strings.Builder
-	b.WriteString("帖子标题：" + post.Title + "\n")
-	if post.Author != "" {
-		b.WriteString("发帖商家账号：" + post.Author + "\n")
+	if detail.FromReply {
+		// 回帖补推：正文是楼主新回复，标题只是背景。标题/首楼里的
+		// 旧价格旧配置一律不用，提取不到新优惠就判非优惠。
+		b.WriteString("这是楼主在旧帖里的新回复（活动更新），不是首帖。\n")
+		b.WriteString("帖子标题（仅作商家背景，其中的旧价格/旧配置不要提取）：" + post.Title + "\n")
+		if post.Author != "" {
+			b.WriteString("发帖商家账号：" + post.Author + "\n")
+		}
+		b.WriteString("帖子链接：" + post.URL + "\n\n楼主回复正文（套餐配置/价格/优惠码/购买链接只能从这里提取，回复里没有的新优惠不要用标题或旧内容凑，is_offer 填 false）：\n" + content)
+	} else {
+		b.WriteString("帖子标题：" + post.Title + "\n")
+		if post.Author != "" {
+			b.WriteString("发帖商家账号：" + post.Author + "\n")
+		}
+		b.WriteString("帖子链接：" + post.URL + "\n\n正文：\n" + content)
 	}
-	b.WriteString("帖子链接：" + post.URL + "\n\n正文：\n" + content)
 	if len(detail.OrderLinks) > 0 {
 		b.WriteString("\n\n订购链接候选（按可能性排序）：")
 		for _, link := range detail.OrderLinks {
@@ -261,9 +277,60 @@ func fallbackInfo(post Post, detail *Detail) *OfferInfo {
 		OrderURL: guessOrderURL(detail),
 		Source:   "fallback",
 	}
-	// 关键词结构化提取：价格/套餐配置/优惠码，提取到才显示
-	extractKeywords(info, post.Title, detail.Text)
+	// 关键词结构化提取：价格/套餐配置/优惠码，提取到才显示。
+	// 回帖补推只从回复正文提取：标题常带首楼旧价格/旧配置且排在正文前，
+	// 参与提取会先命中旧值，盖掉回复里的新值。
+	extractTitle := post.Title
+	if detail.FromReply {
+		extractTitle = ""
+		info.IsOffer = hasOfferKeywords(detail.Text)
+	}
+	extractKeywords(info, extractTitle, detail.Text)
 	return info
+}
+
+var amountRe = regexp.MustCompile(`\d+(?:\.\d+)?`)
+
+// sanitizeReplyInfo 回帖补推的 AI 结果校验：价格金额/优惠码/购买链接
+// 必须能在回复正文（或回复链接）里找到，找不到视为拿了标题/首楼旧值，清除。
+func sanitizeReplyInfo(info *OfferInfo, detail *Detail) {
+	info.Promo = extractPromo(detail.Text) // 活动标记只认回复本身
+	if info.Coupon != "" &&
+		!strings.Contains(strings.ToLower(detail.Text), strings.ToLower(strings.TrimSpace(info.Coupon))) {
+		info.Coupon = ""
+	}
+	if info.Price != "" {
+		found := false
+		for _, amount := range amountRe.FindAllString(info.Price, -1) {
+			if strings.Contains(detail.Text, amount) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			info.Price = ""
+		}
+	}
+	if info.OrderURL != "" {
+		found := false
+		for _, link := range detail.OrderLinks {
+			if link.URL == info.OrderURL {
+				found = true
+				break
+			}
+		}
+		if !found {
+			for _, u := range detail.Links {
+				if u == info.OrderURL {
+					found = true
+					break
+				}
+			}
+		}
+		if !found {
+			info.OrderURL = ""
+		}
+	}
 }
 
 // guessOrderURL 取订购入口首选：优先详情页排序好的 OrderLinks，

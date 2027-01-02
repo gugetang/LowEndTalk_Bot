@@ -67,6 +67,9 @@ func FormatMessage(post Post, info *OfferInfo) string {
 	if strings.TrimSpace(info.Merchant) != "" {
 		b.WriteString("\n商家：" + escapeText(info.Merchant))
 	}
+	if strings.TrimSpace(info.Promo) != "" {
+		b.WriteString("\n活动：" + escapeText(info.Promo))
+	}
 	// 套餐配置：一行一个字段，提取到才显示
 	fields := []struct{ label, value string }{
 		{"CPU", info.CPU},

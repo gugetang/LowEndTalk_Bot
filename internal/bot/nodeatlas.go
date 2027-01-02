@@ -56,10 +56,14 @@ func buildNodeAtlasPayloadAt(post Post, info *OfferInfo, detail *Detail, publish
 	cp := *info
 	aiPlan := strings.TrimSpace(cp.Plan)
 	text := ""
+	extractTitle := post.Title
 	if detail != nil {
 		text = detail.Text
+		if detail.FromReply {
+			extractTitle = "" // 回帖补推只从回复提取，标题旧值不补齐
+		}
 	}
-	extractKeywords(&cp, post.Title, text)
+	extractKeywords(&cp, extractTitle, text)
 	if strings.TrimSpace(cp.Merchant) == "" {
 		author := post.Author
 		if author == "" && detail != nil {
@@ -87,7 +91,7 @@ func buildNodeAtlasPayloadAt(post Post, info *OfferInfo, detail *Detail, publish
 	bandwidth, traffic := splitNetwork(cp.Network)
 	price, period, currency := parsePrice(cp.Price)
 	if price == "" {
-		price, period, currency = parsePrice(extractPrice(post.Title, text))
+		price, period, currency = parsePrice(extractPrice(extractTitle, text))
 	}
 	buyURL := strings.TrimSpace(cp.OrderURL)
 	if !validHTTPURL(buyURL) {

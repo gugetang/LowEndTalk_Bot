@@ -89,9 +89,9 @@ type stateData struct {
 	// NodeAtlasPending: source_id -> 待补推 payload（同 id 新内容覆盖旧的）
 	NodeAtlasPending map[string]NodeAtlasPending `json:"nodeatlas_pending,omitempty"`
 	// Offers: 优惠 API feed（新在后，上限 offerFeedLimit）；OfferSeq 为已分配最大 seq
-	Offers   []OfferRecord `json:"offers,omitempty"`
-	Subscribers []Subscriber `json:"subscribers,omitempty"`
-	OfferSeq int64         `json:"offer_seq,omitempty"`
+	Offers      []OfferRecord `json:"offers,omitempty"`
+	Subscribers []Subscriber  `json:"subscribers,omitempty"`
+	OfferSeq    int64         `json:"offer_seq,omitempty"`
 }
 
 // State 是线程安全的状态存储。
@@ -217,6 +217,11 @@ func (s *State) MarkPushedMeta(postID, title, url, summary, contentHash string, 
 	defer s.mu.Unlock()
 	at := nowISO()
 	record := PushedRecord{Title: title, URL: url, PushedAt: at, ContentHash: contentHash}
+	// 编辑重推不重置回帖基线/作者，否则旧回复会被当新回复再补推
+	if old, ok := s.data.Pushed[postID]; ok {
+		record.LastComment = old.LastComment
+		record.Author = old.Author
+	}
 	if !editedAt.IsZero() {
 		record.EditedAt = editedAt.UTC().Format(time.RFC3339)
 	}

@@ -98,15 +98,19 @@ func checkReplies(ctx context.Context, cfg *Config, state *State, em *ExitManage
 		if state.IsReplyPushed(hash) {
 			continue
 		}
-		// 走同一提取链：把回复当正文构造 Detail
+		// 走同一提取链：把回复当正文构造 Detail，FromReply 标记提取范围
+		// 只限回复本身，标题/首楼的旧配置旧价格不参与提取、不凑数
 		replyDetail := &Detail{
 			Text: reply.Text, Links: reply.Links,
 			OrderLinks: reply.OrderLinks, Author: reply.Author,
-			PostedAt: reply.PostedAt,
+			PostedAt: reply.PostedAt, FromReply: true,
 		}
 		info := ExtractOffer(ctx, cfg, em, post, replyDetail)
 		if cfg.SkipNonOffer && info.Source == "ai" && !info.IsOffer {
 			continue
+		}
+		if !hasExtractedOffer(info) {
+			continue // 回复里提取不到新配置/价格/优惠码：不推，不拿旧内容凑
 		}
 		message := "🔔 活动更新\n" + FormatMessage(post, info)
 		if opts.DryRun {
@@ -134,6 +138,21 @@ func checkReplies(ctx context.Context, cfg *Config, state *State, em *ExitManage
 		state.UpdateReplyBaseline(post.ID, maxID, author)
 	}
 	return pushed, nil
+}
+
+// hasExtractedOffer 判断提取结果是否含可推送的优惠字段
+// （价格/优惠码/任一配置字段）。回帖补推用：回复提取不到新内容就不推。
+func hasExtractedOffer(info *OfferInfo) bool {
+	if info == nil {
+		return false
+	}
+	for _, v := range []string{info.Price, info.Coupon, info.Plan,
+		info.CPU, info.RAM, info.Disk, info.Network} {
+		if strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func commentIDGreater(a, b string) bool {
