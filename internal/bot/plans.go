@@ -287,6 +287,13 @@ func extractPlanBlocks(title, text string, orderLinks []Link) []*OfferInfo {
 	}
 	shared := &OfferInfo{}
 	extractKeywords(shared, title, text)
+	// 块外共享地点：地点清单常写在配置块之外（如 Locations: A, B, C），
+	// 全部套餐可用；块内地点是该款专属。两者合并，不把别款专属地点串过来。
+	outside := text
+	for _, b := range blocks {
+		outside = strings.Replace(outside, b.text, " ", 1)
+	}
+	sharedLoc := chineseLocation(extractLocation(title + "\n" + outside))
 	var plans []*OfferInfo
 	for _, b := range blocks {
 		plan := &OfferInfo{OrderURL: b.link, BlockText: b.text}
@@ -295,6 +302,7 @@ func extractPlanBlocks(title, text string, orderLinks []Link) []*OfferInfo {
 		if lines := nonEmptyLines(b.text); len(lines) > 0 && isPlanNameLine(lines[0]) {
 			plan.Name = lines[0]
 		}
+		plan.Location = mergeLocations(plan.Location, sharedLoc)
 		if plan.Location == "" {
 			plan.Location = shared.Location
 		}
@@ -548,4 +556,20 @@ func normalizeAIPlans(info *OfferInfo, post Post, detail *Detail) {
 	if kwPlans := extractPlanBlocks(title, detail.Text, detail.OrderLinks); len(kwPlans) >= 2 {
 		applyPlans(info, kwPlans)
 	}
+}
+
+// mergeLocations 合并两组 " / " 分隔地点并去重，保持顺序。
+func mergeLocations(a, b string) string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range []string{a, b} {
+		for _, part := range strings.Split(s, " / ") {
+			part = strings.TrimSpace(part)
+			if part != "" && !seen[part] {
+				seen[part] = true
+				out = append(out, part)
+			}
+		}
+	}
+	return strings.Join(out, " / ")
 }
