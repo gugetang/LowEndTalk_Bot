@@ -367,17 +367,8 @@ func sanitizeReplyInfo(info *OfferInfo, detail *Detail) {
 		!strings.Contains(strings.ToLower(detail.Text), strings.ToLower(strings.TrimSpace(info.Coupon))) {
 		info.Coupon = ""
 	}
-	if info.Price != "" {
-		found := false
-		for _, amount := range amountRe.FindAllString(info.Price, -1) {
-			if strings.Contains(detail.Text, amount) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			info.Price = ""
-		}
+	if info.Price != "" && !priceInText(detail.Text, info.Price) {
+		info.Price = ""
 	}
 	if info.OrderURL != "" && IsNonOrderLink(info.OrderURL, "") {
 		info.OrderURL = ""

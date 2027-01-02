@@ -112,7 +112,13 @@ func checkReplies(ctx context.Context, cfg *Config, state *State, em *ExitManage
 		if !hasExtractedOffer(info) {
 			continue // 回复里提取不到新配置/价格/优惠码：不推，不拿旧内容凑
 		}
-		message := "🔔 活动更新\n" + FormatMessage(post, info)
+		// 帖子链接用回复直达链接：套餐在回复里，点开直接看到该楼层，
+		// 首楼链接看不到后面页的回复套餐。
+		replyPost := post
+		if reply.URL != "" {
+			replyPost.URL = reply.URL
+		}
+		message := "🔔 活动更新\n" + FormatMessage(replyPost, info)
 		if opts.DryRun {
 			fmt.Printf("\n===== [dry-run] 回帖补推 %s 回复 %s =====\n%s\n", post.ID, reply.ID, message)
 			pushed++
@@ -122,7 +128,7 @@ func checkReplies(ctx context.Context, cfg *Config, state *State, em *ExitManage
 			return pushed, err
 		}
 		pushToSubscribers(ctx, cfg, em, state, message)
-		state.MarkReplyPushed(hash, post.ID, "活动更新："+post.Title, post.URL,
+		state.MarkReplyPushed(hash, post.ID, "活动更新："+post.Title, replyPost.URL,
 			info.Merchant+" "+info.Price)
 		// 回帖更新同步记入优惠 API feed：同 source_id 更新，发布时间保留首帖的
 		publishedAt := detail.PostedAt
@@ -130,7 +136,7 @@ func checkReplies(ctx context.Context, cfg *Config, state *State, em *ExitManage
 			publishedAt = post.PostedAt
 		}
 		recordNodeAtlasOffers(cfg, state,
-			buildNodeAtlasPayloads(post, info, replyDetail, publishedAt))
+			buildNodeAtlasPayloads(replyPost, info, replyDetail, publishedAt))
 		pushed++
 		log.Printf("已补推回帖 %s 回复 %s: %s", post.ID, reply.ID, post.Title)
 	}

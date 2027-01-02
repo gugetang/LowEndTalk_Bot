@@ -325,6 +325,7 @@ type Reply struct {
 	Text       string
 	Links      []string
 	OrderLinks []Link
+	URL        string // 回复直达链接（/discussion/comment/<id>/#Comment_<id>）
 }
 
 // ParseDetail 解析帖子详情页，取首帖正文、链接、作者与时间。
@@ -429,10 +430,27 @@ func parseReplies(doc *html.Node, base *url.URL, now time.Time) []Reply {
 			return
 		}
 		reply := Reply{ID: m[1], Author: extractDetailAuthor(n)}
+		// 回复直达链接：容器内楼层时间锚点 /discussion/comment/<id>/，
+		// 取不到按站点域名拼。活动更新推送用它，点开直接看到该回复，
+		// 不用帖子首楼链接（套餐在后面页回复里时首楼看不到）。
+		if base != nil && base.Host != "" {
+			scheme := base.Scheme
+			if scheme == "" {
+				scheme = "https"
+			}
+			reply.URL = scheme + "://" + base.Host +
+				"/discussion/comment/" + reply.ID + "/#Comment_" + reply.ID
+		}
 		var message *html.Node
 		walk(n, func(c *html.Node) {
 			if c.Type != html.ElementNode {
 				return
+			}
+			if c.Data == "a" && strings.Contains(attr(c, "href"),
+				"/discussion/comment/"+reply.ID) {
+				if u := resolveURL(base, attr(c, "href")); u != "" {
+					reply.URL = u
+				}
 			}
 			if reply.PostedAt.IsZero() && c.Data == "time" {
 				reply.PostedAt = extractTimeNode(c, now)

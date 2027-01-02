@@ -237,3 +237,47 @@ func TestReplyButtonLinkAndBlackFriday(t *testing.T) {
 		t.Errorf("推送应含活动行:\n%s", msg)
 	}
 }
+
+// 活动更新推送必须带回复直达链接：套餐在后面页回复里时，
+// 首楼链接点开看不到套餐（natvps 225132 实证）。
+func TestReplyDirectURL(t *testing.T) {
+	detail, err := ParseDetailAt([]byte(replyDetailHTML),
+		"https://lowendtalk.com/discussion/123/greencloud/p2", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := detail.Replies[1]
+	want := "https://lowendtalk.com/discussion/comment/1002/#Comment_1002"
+	if r.URL != want {
+		t.Errorf("回复直达链接=%q 期望 %q", r.URL, want)
+	}
+	post := Post{ID: "123", Title: "t", URL: r.URL}
+	msg := FormatMessage(post, &OfferInfo{Merchant: "GreenCloud", Price: "$24/year"})
+	if !strings.Contains(msg, want) {
+		t.Errorf("推送应含回复直达链接:\n%s", msg)
+	}
+}
+
+// AI 编造套餐（价格/配置在来源文本找不到）整款丢弃；真实套餐保留。
+func TestAIHallucinatedPlanDropped(t *testing.T) {
+	text := "KVM-NAT-4G: 2 vCPU / 4 GB RAM / 30 GB SSD / 2 TB - $12.99/mo\n" +
+		"KVM-NAT-8G: 4 vCPU / 8 GB RAM / 60 GB SSD / 3 TB - $18.99/mo"
+	detail := &Detail{FromReply: true, Text: text}
+	info := &OfferInfo{IsOffer: true, Merchant: "hopbits", Plans: []*OfferInfo{
+		{CPU: "2 vCore", RAM: "4 GB", Disk: "30 GB SSD", Price: "$12.99/mo"},
+		{CPU: "4 vCore", RAM: "8 GB", Disk: "60 GB SSD", Price: "$18.99/mo"},
+		{CPU: "16 vCore", RAM: "64 GB", Disk: "500 GB SSD", Price: "$99.99/mo"},
+	}}
+	normalizeAIPlans(info, Post{ID: "225132", Title: "natvps"}, detail)
+	if len(info.Plans) != 2 {
+		t.Fatalf("编造款应丢弃，剩 %d 款: %+v", len(info.Plans), info.Plans)
+	}
+	for _, p := range info.Plans {
+		if strings.Contains(p.Price, "99.99") {
+			t.Errorf("编造价格不应保留: %+v", p)
+		}
+	}
+	if !priceInText("$5.50/year plans", "$5.5/年") || priceInText("$112/year", "$12/年") {
+		t.Error("价格数值匹配应容忍写法差异且不认子串")
+	}
+}

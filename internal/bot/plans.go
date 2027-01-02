@@ -7,6 +7,7 @@ package bot
 // 切不出至少两款有效配置时返回 nil，调用方走原单套餐逻辑，行为不变。
 
 import (
+	"strconv"
 	"strings"
 )
 
@@ -378,6 +379,60 @@ func applyPlans(info *OfferInfo, plans []*OfferInfo) {
 	}
 }
 
+// numberInText 判断数字是否作为独立数值出现在文本里（容忍 12 与
+// 12.00、5.5 与 5.50 等写法差异；不认 112 里的 12、12.99 里的 99）。
+func numberInText(text, num string) bool {
+	f, err := strconv.ParseFloat(num, 64)
+	if err != nil {
+		return strings.Contains(text, num)
+	}
+	variants := map[string]bool{num: true}
+	variants[strconv.FormatFloat(f, 'f', -1, 64)] = true
+	variants[strconv.FormatFloat(f, 'f', 2, 64)] = true
+	variants[strconv.FormatFloat(f, 'f', 1, 64)] = true
+	if f == float64(int64(f)) {
+		variants[strconv.FormatInt(int64(f), 10)] = true
+	}
+	for v := range variants {
+		for start := 0; ; {
+			i := strings.Index(text[start:], v)
+			if i < 0 {
+				break
+			}
+			i += start
+			beforeOK := i == 0 || !(text[i-1] >= '0' && text[i-1] <= '9' || text[i-1] == '.')
+			end := i + len(v)
+			afterOK := end >= len(text) || !(text[end] >= '0' && text[end] <= '9')
+			if beforeOK && afterOK {
+				return true
+			}
+			start = i + 1
+		}
+	}
+	return false
+}
+
+// priceInText 价格里至少一个金额能在来源文本找到独立数值。
+func priceInText(text, price string) bool {
+	for _, amount := range amountRe.FindAllString(price, -1) {
+		if numberInText(text, amount) {
+			return true
+		}
+	}
+	return false
+}
+
+// specFieldInText 配置字段（CPU/内存/硬盘）的首个数字能在来源文本找到；
+// 无数字的字段（如纯型号）不校验。4096MB→4GB 这类换算数字对不上时
+// 清字段不丢款，价格证据才是套餐真伪的硬门槛。
+func specFieldInText(text, field string) bool {
+	num := amountRe.FindString(field)
+	if num == "" {
+		return true
+	}
+	return numberInText(text, num)
+}
+
 // sanitizePlan 校验一款套餐的优惠码/价格金额/购买链接必须能在正文或
 // 链接列表里找到，找不到视为编造或串了别款/旧内容，清除。
 func sanitizePlan(plan *OfferInfo, detail *Detail) {
@@ -389,17 +444,18 @@ func sanitizePlan(plan *OfferInfo, detail *Detail) {
 		!strings.Contains(strings.ToLower(detail.Text), strings.ToLower(strings.TrimSpace(plan.Coupon))) {
 		plan.Coupon = ""
 	}
-	if plan.Price != "" {
-		found := false
-		for _, amount := range amountRe.FindAllString(plan.Price, -1) {
-			if strings.Contains(detail.Text, amount) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			plan.Price = ""
-		}
+	if plan.Price != "" && !priceInText(detail.Text, plan.Price) {
+		plan.Price = ""
+	}
+	// 配置数字在来源文本找不到的字段清除（AI 编的配置不推）
+	if plan.CPU != "" && !specFieldInText(detail.Text, plan.CPU) {
+		plan.CPU = ""
+	}
+	if plan.RAM != "" && !specFieldInText(detail.Text, plan.RAM) {
+		plan.RAM = ""
+	}
+	if plan.Disk != "" && !specFieldInText(detail.Text, plan.Disk) {
+		plan.Disk = ""
 	}
 	if plan.OrderURL != "" && IsNonOrderLink(plan.OrderURL, "") {
 		plan.OrderURL = "" // AI 把 BGP/LG 类链接当购买链接，清除
@@ -435,7 +491,11 @@ func normalizeAIPlans(info *OfferInfo, post Post, detail *Detail) {
 		if p == nil {
 			continue
 		}
+		hadPrice := strings.TrimSpace(p.Price) != ""
 		sanitizePlan(p, detail)
+		if hadPrice && p.Price == "" && p.Coupon == "" {
+			continue // 价格在来源文本找不到：编造/串款套餐整款丢弃，不推
+		}
 		if p.Price == "" && p.Coupon == "" && p.CPU == "" && p.RAM == "" &&
 			p.Disk == "" && p.Plan == "" {
 			continue // 空款丢弃
