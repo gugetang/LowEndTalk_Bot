@@ -114,6 +114,7 @@ func writePlanFields(b *strings.Builder, info *OfferInfo) {
 		{"网络", info.Network},
 		{"虚拟化", info.Virt},
 		{"IPv4", info.IPv4},
+		{"IPv6", info.IPv6},
 		{"地点", info.Location},
 	}
 	shown := false

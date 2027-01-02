@@ -38,6 +38,8 @@ type NodeAtlasPayload struct {
 	BuyURL         string `json:"buy_url"`
 	SourceURL      string `json:"source_url"`
 	Virtualization string `json:"virtualization"`
+	IPv4           *int   `json:"ipv4,omitempty"` // IPv4 数量，未知不发
+	IPv6           *int   `json:"ipv6,omitempty"` // IPv6 数量（有 /64 等记 1），明确无发 0，未知不发
 	RawText        string `json:"raw_text"`
 	PublishedAt    string `json:"published_at"` // RFC3339，缺失留空
 }
@@ -113,6 +115,12 @@ func buildNodeAtlasPayloadAt(post Post, info *OfferInfo, detail *Detail, publish
 	if !published.IsZero() {
 		publishedStr = published.UTC().Format(time.RFC3339)
 	}
+	ipv4Count := ipCount(cp.IPv4)
+	ipv6Count := ipCount(cp.IPv6)
+	if ipv6Count == nil && (hasIPv6Negation(cp.BlockText) || (cp.BlockText == "" && hasIPv6Negation(text))) {
+		zero := 0
+		ipv6Count = &zero // 明确无 IPv6：显式发 0 清掉接收方旧值
+	}
 	return NodeAtlasPayload{
 		Source:         "LowEndTalk",
 		SourceID:       post.ID,
@@ -132,6 +140,8 @@ func buildNodeAtlasPayloadAt(post Post, info *OfferInfo, detail *Detail, publish
 		BuyURL:         buyURL,
 		SourceURL:      post.URL,
 		Virtualization: strings.TrimSpace(cp.Virt),
+		IPv4:           ipv4Count,
+		IPv6:           ipv6Count,
 		RawText:        truncateRunes(text, nodeAtlasRawTextLimit),
 		PublishedAt:    publishedStr,
 	}

@@ -27,6 +27,7 @@ type OfferInfo struct {
 	Network  string `json:"network"`
 	Virt     string `json:"virt"`
 	IPv4     string `json:"ipv4"`
+	IPv6     string `json:"ipv6"`
 	Location string `json:"location"`
 	Extras   string `json:"extras"` // 附加字段（DDoS/快照/付款等），逗号分隔
 	Price    string `json:"price"`
@@ -53,14 +54,15 @@ const aiSystemPrompt = `你是一个 VPS 优惠线报编辑。根据用户给出
   "disk": "存储（如 20 GB NVMe），没有则空",
   "network": "网络（带宽/流量，如 2 Gbps 不限流量），没有则空",
   "virt": "虚拟化（KVM/OpenVZ 等），没有则空",
-  "ipv4": "IPv4（如 1个 / 1个+IPv6），没有则空",
+  "ipv4": "IPv4 数量（如 1个），没有则空",
+  "ipv6": "IPv6（如 /64 / 1个 / 有），明确无 IPv6 或没写则空",
   "location": "地点（中文，如 法国 / 加拿大），没有则空",
   "plan": "套餐配置一句话（兜底）",
   "price": "价格与周期（如 $12/年），含原价与折后价",
   "coupon": "优惠码，没有则为空字符串",
   "promo": "促销活动（如 黑色星期五 / 网络星期一 / 限时抢购 / 圣诞促销），没有则为空字符串",
   "order_url": "购买链接，从正文链接中选最像订购页的一个，没有则为空字符串",
-  "plans": [{"name": "套餐名", "cpu": "", "ram": "", "disk": "", "network": "", "virt": "", "ipv4": "", "location": "", "plan": "", "price": "", "coupon": "", "order_url": ""}]
+  "plans": [{"name": "套餐名", "cpu": "", "ram": "", "disk": "", "network": "", "virt": "", "ipv4": "", "ipv6": "", "location": "", "plan": "", "price": "", "coupon": "", "order_url": ""}]
 }
 帖子有多个套餐配置时，plans 必须列出全部套餐，每款独立的配置/价格/优惠码/购买链接（链接按套餐就近匹配），不要只提取一款，也不要把多款字段混在一起；顶层字段填第一款。只有一个套餐时 plans 只放一款或留空数组。
 只提取商家、套餐配置、价格、优惠码、促销活动、购买链接，不要摘要和其它说明。所有字段用中文（专有名词可保留英文）。信息缺失的字段填空字符串，不要编造。`
@@ -118,6 +120,7 @@ func extractAI(ctx context.Context, cfg *Config, em *ExitManager, post Post, det
 				sanitizeReplyInfo(info, detail)
 			}
 			normalizeAIPlans(info, post, detail)
+			backfillIPFields(info, post, detail)
 			if info.OrderURL == "" {
 				info.OrderURL = guessOrderURL(detail)
 			}
@@ -307,10 +310,56 @@ func fallbackInfo(post Post, detail *Detail) *OfferInfo {
 
 var amountRe = regexp.MustCompile(`\d+(?:\.\d+)?`)
 
+// backfillIPFields AI 漏抓 IP 时用关键词从正文补齐（回帖只认回复正文）；
+// 多套餐全款都缺 IPv6 时视为共享配置补到每款，任一款有独立值不补避免串款。
+func backfillIPFields(info *OfferInfo, post Post, detail *Detail) {
+	title := post.Title
+	if detail.FromReply {
+		title = ""
+	}
+	full := title + "\n" + detail.Text
+	normalizeIPFields(info)
+	if info.IPv4 == "" {
+		info.IPv4 = extractIPv4(full)
+	}
+	if info.IPv6 == "" {
+		info.IPv6 = extractIPv6(full)
+	} else if hasIPv6Negation(detail.Text) {
+		info.IPv6 = ""
+	}
+	if len(info.Plans) >= 2 {
+		allEmpty6 := true
+		for _, p := range info.Plans {
+			normalizeIPFields(p)
+			if p.IPv6 != "" {
+				allEmpty6 = false
+			}
+		}
+		if allEmpty6 && info.IPv6 != "" {
+			for _, p := range info.Plans {
+				p.IPv6 = info.IPv6
+			}
+		}
+		// 顶层同步第一款
+		info.IPv4 = info.Plans[0].IPv4
+		info.IPv6 = info.Plans[0].IPv6
+	}
+}
+
 // sanitizeReplyInfo 回帖补推的 AI 结果校验：价格金额/优惠码/购买链接
 // 必须能在回复正文（或回复链接）里找到，找不到视为拿了标题/首楼旧值，清除。
 func sanitizeReplyInfo(info *OfferInfo, detail *Detail) {
 	info.Promo = extractPromo(detail.Text) // 活动标记只认回复本身
+	normalizeIPFields(info)
+	if info.IPv6 != "" && extractIPv6(detail.Text) == "" {
+		info.IPv6 = "" // 回复里没有 IPv6 证据，不拿首楼旧值
+	}
+	for _, p := range info.Plans {
+		normalizeIPFields(p)
+		if p.IPv6 != "" && extractIPv6(detail.Text) == "" {
+			p.IPv6 = ""
+		}
+	}
 	if info.Coupon != "" &&
 		!strings.Contains(strings.ToLower(detail.Text), strings.ToLower(strings.TrimSpace(info.Coupon))) {
 		info.Coupon = ""

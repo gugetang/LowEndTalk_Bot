@@ -42,8 +42,13 @@ var (
 
 	virtRe = regexp.MustCompile(`(?i)\b(KVM|OpenVZ|LXC|Xen|VMware|Hyper-V)\b`)
 
-	ipv4OfferRe   = regexp.MustCompile(`(?i)(\d+)\s*x?\s*ipv4|ipv4\s*(?:&|and|\+)\s*ipv6|ipv4[^\n]{0,20}(?:included|address)`)
-	ipv6OfferRe   = regexp.MustCompile(`(?i)ipv6|/(?:64|48|56)\b`)
+	ipv4CountRe   = regexp.MustCompile(`(?i)(\d+)\s*x?\s*ipv4\b|ipv4\s*[:\-]\s*(\d+)`)
+	ipv4WordRe    = regexp.MustCompile(`(?i)\bipv4\b`)
+	ipv4NegRe     = regexp.MustCompile(`(?i)(?:\bno\s+ipv4\b|without\s+ipv4|ipv4\s*(?:is\s+)?(?:not\s+(?:available|included|supported)|unavailable|coming\s+soon)|ipv4\s*[:\-]\s*(?:no|none|n/a)\b|ipv6[\s-]*only|does\s+not\s+(?:support|include|offer)\s+ipv4|not\s+(?:support|include|offer)(?:ing)?\s+ipv4)`)
+	ipv6CountRe   = regexp.MustCompile(`(?i)(\d+)\s*x?\s*ipv6\b|ipv6\s*[:\-]\s*(\d+)\b`)
+	ipv6SubnetRe  = regexp.MustCompile(`/(64|48|56)\b`)
+	ipv6WordRe    = regexp.MustCompile(`(?i)\bipv6\b|dual[\s-]?stack`)
+	ipv6NegRe     = regexp.MustCompile(`(?i)(?:\bno\s+ipv6\b|without\s+ipv6|ipv6\s*(?:is\s+)?(?:not\s+(?:available|included|supported)|unavailable|coming\s+soon|planned)|ipv6\s*[:\-]\s*(?:no|none|n/a)\b|ipv4[\s-]*only|does\s+not\s+(?:support|include|offer)\s+ipv6|not\s+(?:support|include|offer)(?:ing)?\s+ipv6)`)
 	ddosRe        = regexp.MustCompile(`(?i)ddos\s*(?:protection|mitigation|protected)?`)
 	snapshotRe    = regexp.MustCompile(`(?i)(\d+)\s*(?:free\s+)?snapshots?|snapshots?\s*(?:included|free)`)
 	backupRe      = regexp.MustCompile(`(?i)(?:free\s+)?(?:offsite\s+)?backups?\s*(?:included|free)|free[^\n]{0,20}backups?`)
@@ -112,9 +117,16 @@ func extractKeywords(info *OfferInfo, title, text string) {
 			info.Virt = strings.ToUpper(m[:1]) + m[1:]
 		}
 	}
+	normalizeIPFields(info)
 	if info.IPv4 == "" {
 		info.IPv4 = extractIPv4(full2)
 	}
+	if info.IPv6 == "" {
+		info.IPv6 = extractIPv6(full2)
+	} else if extractIPv6(full2) == "" && ipv6NegRe.MatchString(full2) {
+		info.IPv6 = "" // 正文明确说无 IPv6，AI/旧值不保留
+	}
+	normalizeIPFields(info)
 	if info.Location == "" {
 		info.Location = chineseLocation(extractLocation(full2))
 	}
@@ -133,22 +145,110 @@ func spaceUnit(s string) string {
 	return s
 }
 
-// extractIPv4 提取 IPv4 数量（含 IPv6 标注）。
+// stripIPNegations 去掉否定短语后再判正向命中，避免
+// "No IPv6" / "IPv6 not available" 被当成有 IPv6。
+func stripIPNegations(text string, neg *regexp.Regexp) string {
+	return neg.ReplaceAllString(text, " ")
+}
+
+// extractIPv4 提取 IPv4 数量（"1个"/"2个"），明确无 IPv4 或没写返回空。
 func extractIPv4(text string) string {
-	if m := ipv4OfferRe.FindStringSubmatch(text); m != nil {
-		n := "1个"
-		if m[1] != "" {
-			n = m[1] + "个"
+	clean := stripIPNegations(text, ipv4NegRe)
+	if m := ipv4CountRe.FindStringSubmatch(clean); m != nil {
+		n := m[1]
+		if n == "" {
+			n = m[2]
 		}
-		if ipv6OfferRe.MatchString(text) {
-			n += " + IPv6"
+		if n != "" && n != "0" {
+			return n + "个"
 		}
-		return n
+		return ""
 	}
-	if ipv6OfferRe.MatchString(text) {
-		return "IPv6"
+	if ipv4WordRe.MatchString(clean) {
+		return "1个"
 	}
 	return ""
+}
+
+// extractIPv6 提取 IPv6：子网优先（"/64"），其次数量（"1个"），
+// 只写了 IPv6/dual stack 返回"有"；明确无 IPv6 或没写返回空。
+func extractIPv6(text string) string {
+	clean := stripIPNegations(text, ipv6NegRe)
+	if m := ipv6SubnetRe.FindStringSubmatch(clean); m != nil {
+		// /64 这类子网写法本身即 IPv6 证据（LET 配置行惯例）
+		return "/" + m[1]
+	}
+	if m := ipv6CountRe.FindStringSubmatch(clean); m != nil {
+		n := m[1]
+		if n == "" {
+			n = m[2]
+		}
+		if n != "" && n != "0" {
+			return n + "个"
+		}
+		return ""
+	}
+	if ipv6WordRe.MatchString(clean) {
+		return "有"
+	}
+	return ""
+}
+
+// hasIPv6Negation 正文是否明确说无 IPv6（payload 显式发 0 用）。
+func hasIPv6Negation(text string) bool {
+	return ipv6NegRe.MatchString(text) && extractIPv6(text) == ""
+}
+
+// normalizeIPFields 把旧式合并写法拆开：IPv4 字段里的
+// "1个 + IPv6" / "1个+IPv6 /64" 拆成 IPv4="1个"、IPv6 独立字段；
+// IPv4 字段只有 "IPv6" 时移入 IPv6。
+func normalizeIPFields(info *OfferInfo) {
+	if info == nil {
+		return
+	}
+	v4 := strings.TrimSpace(info.IPv4)
+	if v4 == "" {
+		return
+	}
+	lower := strings.ToLower(v4)
+	if !strings.Contains(lower, "ipv6") && !ipv6SubnetRe.MatchString(v4) {
+		return
+	}
+	if info.IPv6 == "" {
+		if v6 := extractIPv6(v4); v6 != "" {
+			info.IPv6 = v6
+		} else {
+			info.IPv6 = "有"
+		}
+	}
+	// 去掉 IPv6 部分，剩下的 IPv4 数量保留
+	cleaned := v4
+	for _, sep := range []string{"+ IPv6", "+IPv6", "& IPv6", "&IPv6", "and IPv6", "IPv6"} {
+		if idx := strings.Index(strings.ToLower(cleaned), strings.ToLower(sep)); idx >= 0 {
+			cleaned = strings.TrimSpace(cleaned[:idx])
+			break
+		}
+	}
+	cleaned = strings.Trim(cleaned, " +&/·,-")
+	if strings.EqualFold(cleaned, "ipv4") {
+		cleaned = "1个"
+	}
+	info.IPv4 = cleaned
+}
+
+// ipCount 把 "1个"/"2个"/"/64"/"有" 转成计数；空返回 nil（未知不发）。
+func ipCount(s string) *int {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	n := 1
+	if m := regexp.MustCompile(`^(\d+)`).FindStringSubmatch(s); m != nil {
+		if v, err := strconv.Atoi(m[1]); err == nil && v > 0 {
+			n = v
+		}
+	}
+	return &n
 }
 
 var locationChinese = map[string]string{
@@ -312,8 +412,19 @@ func extractPlan(title, text string) string {
 		parts = append(parts, strings.ToUpper(m[:1])+m[1:])
 	}
 	extras := extractExtras(full)
-	if ip := extractIPv4(full); ip != "" {
-		extras = append([]string{strings.NewReplacer("1个 + IPv6", "IPv4+IPv6", "1个", "IPv4").Replace(ip)}, extras...)
+	var ipParts []string
+	if extractIPv4(full) != "" {
+		ipParts = append(ipParts, "IPv4")
+	}
+	if v6 := extractIPv6(full); v6 != "" {
+		if strings.HasPrefix(v6, "/") {
+			ipParts = append(ipParts, "IPv6 "+v6)
+		} else {
+			ipParts = append(ipParts, "IPv6")
+		}
+	}
+	if len(ipParts) > 0 {
+		extras = append([]string{strings.Join(ipParts, "+")}, extras...)
 	}
 	if len(extras) > 0 {
 		parts = append(parts, strings.Join(extras, " · "))

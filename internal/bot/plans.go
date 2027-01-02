@@ -322,6 +322,11 @@ func extractPlanBlocks(title, text string, orderLinks []Link) []*OfferInfo {
 			plan.IPv4 = shared.IPv4
 		}
 	}
+	if allEmpty(func(p *OfferInfo) string { return p.IPv6 }) {
+		for _, plan := range plans {
+			plan.IPv6 = shared.IPv6
+		}
+	}
 	// 共享 CPU 型号（如全文统一 Xeon Gold 6140）补到没型号的款
 	if model := cpuModelRe.FindString(shared.CPU); model != "" {
 		for _, plan := range plans {
@@ -354,6 +359,7 @@ func applyPlans(info *OfferInfo, plans []*OfferInfo) {
 	info.Network = first.Network
 	info.Virt = first.Virt
 	info.IPv4 = first.IPv4
+	info.IPv6 = first.IPv6
 	info.Location = first.Location
 	info.Extras = first.Extras
 	info.Price = first.Price
@@ -369,6 +375,10 @@ func applyPlans(info *OfferInfo, plans []*OfferInfo) {
 // sanitizePlan 校验一款套餐的优惠码/价格金额/购买链接必须能在正文或
 // 链接列表里找到，找不到视为编造或串了别款/旧内容，清除。
 func sanitizePlan(plan *OfferInfo, detail *Detail) {
+	normalizeIPFields(plan)
+	if plan.IPv6 != "" && extractIPv6(detail.Text) == "" {
+		plan.IPv6 = ""
+	}
 	if plan.Coupon != "" &&
 		!strings.Contains(strings.ToLower(detail.Text), strings.ToLower(strings.TrimSpace(plan.Coupon))) {
 		plan.Coupon = ""
@@ -445,6 +455,12 @@ func normalizeAIPlans(info *OfferInfo, post Post, detail *Detail) {
 		}
 		if info.Network == "" {
 			info.Network = one.Network
+		}
+		if info.IPv4 == "" {
+			info.IPv4 = one.IPv4
+		}
+		if info.IPv6 == "" {
+			info.IPv6 = one.IPv6
 		}
 		if info.Price == "" {
 			info.Price = one.Price
