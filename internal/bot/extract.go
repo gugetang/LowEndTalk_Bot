@@ -22,14 +22,14 @@ var (
 	cpuModelRe     = regexp.MustCompile(`(?i)(?:AMD\s+)?(?:EPYC(?:\s*(?:\d{4}\w*|Milan|Genoa|Rome|Turin))?|Ryzen\s*(?:[3579]\s*)?\d{4}X?(?:3D)?|Xeon\s*(?:Gold|Silver|Platinum|Bronze)?\s*[A-Z]?\d?-?\d{4}\w*|Core\s*i[3579][-\s]?\d{4}\w*)`)
 	dedicatedCPURe = regexp.MustCompile(`(?i)dedicated\s+(?:cpu|v?cores?)|100%\s*cpu`)
 
-	ramRe  = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*(GB|MB)\s*(?:RAM|memory|DDR\d)\b`)
-	ramRe2 = regexp.MustCompile(`(?i)(?:RAM|memory)\s*[:\-]?\s*(\d+(?:\.\d+)?)\s*(GB|MB)\b`)
+	ramRe  = regexp.MustCompile(`(?i)([\d,]+(?:\.\d+)?)\s*(GB|MB)\s*(?:RAM|memory|DDR\d)\b`)
+	ramRe2 = regexp.MustCompile(`(?i)(?:RAM|memory)\s*[:\-]?\s*([\d,]+(?:\.\d+)?)\s*(GB|MB)\b`)
 
-	diskRe  = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*(GB|TB)\s*(NVMe|SSD|HDD|storage|disk|space)\b`)
+	diskRe  = regexp.MustCompile(`(?i)([\d,]+(?:\.\d+)?)\s*(GB|TB)\s*(NVMe|SSD|HDD|storage|disk|space)\b`)
 	diskRe2 = regexp.MustCompile(`(?i)(NVMe|SSD|HDD)\s*(?:storage|disk|space)?\s*[:\-]?\s*(\d+(?:\.\d+)?)\s*(GB|TB)\b`)
 
 	bandwidthRe = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*(Mbps|Gbps)\b`)
-	trafficRe   = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*(TB|GB)\s*(?:bandwidth|traffic|transfer|bw)\b`)
+	trafficRe   = regexp.MustCompile(`(?i)([\d,]+(?:\.\d+)?)\s*(TB|GB)\s*(?:bandwidth|traffic|transfer|bw)\b`)
 	unmeteredRe = regexp.MustCompile(`(?i)unmetered|unlimited\s+(?:bandwidth|traffic)`)
 
 	locationLabelRe = regexp.MustCompile(`(?i)(?:location|datacenter|data\s*center|dc)\s*[:\-]\s*([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)`)
@@ -356,12 +356,24 @@ func extractRAM(text string) string {
 		return m[2] + "GB RAM"
 	}
 	if m := ramRe.FindStringSubmatch(text); m != nil {
-		return m[1] + strings.ToUpper(m[2]) + " RAM"
+		return normalizeRAM(strings.ReplaceAll(m[1], ",", ""), m[2])
 	}
 	if m := ramRe2.FindStringSubmatch(text); m != nil {
-		return m[1] + strings.ToUpper(m[2]) + " RAM"
+		return normalizeRAM(strings.ReplaceAll(m[1], ",", ""), m[2])
 	}
 	return ""
+}
+
+// normalizeRAM 把 4096MB 这类写法换算成 GB（整除 1024 时）。
+func normalizeRAM(amount, unit string) string {
+	if strings.EqualFold(unit, "MB") {
+		if f, err := strconv.ParseFloat(amount, 64); err == nil && f >= 1024 {
+			if gb := f / 1024; gb == float64(int64(gb)) {
+				return strconv.FormatInt(int64(gb), 10) + "GB RAM"
+			}
+		}
+	}
+	return amount + strings.ToUpper(unit) + " RAM"
 }
 
 func extractDisk(text string) string {
@@ -369,7 +381,7 @@ func extractDisk(text string) string {
 		return m[3] + "GB 硬盘"
 	}
 	if m := diskRe.FindStringSubmatch(text); m != nil {
-		return m[1] + strings.ToUpper(m[2]) + " " + normalizeDiskType(m[3])
+		return strings.ReplaceAll(m[1], ",", "") + strings.ToUpper(m[2]) + " " + normalizeDiskType(m[3])
 	}
 	if m := diskRe2.FindStringSubmatch(text); m != nil {
 		return m[2] + strings.ToUpper(m[3]) + " " + normalizeDiskType(m[1])
@@ -402,7 +414,7 @@ func extractBandwidth(text string) string {
 	if unmeteredRe.MatchString(text) {
 		parts = append(parts, "不限流量")
 	} else if m := trafficRe.FindStringSubmatch(text); m != nil {
-		parts = append(parts, m[1]+" "+strings.ToUpper(m[2])+" 流量")
+		parts = append(parts, strings.ReplaceAll(m[1], ",", "")+" "+strings.ToUpper(m[2])+" 流量")
 	}
 	return strings.Join(parts, " · ")
 }

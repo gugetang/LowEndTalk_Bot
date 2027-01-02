@@ -226,3 +226,93 @@ func TestAIPlansNormalize(t *testing.T) {
 		t.Errorf("顶层同步不对: %+v", info)
 	}
 }
+
+// Linveo 帖（discussion/225840）真实结构：3 个配置共用订购链接组，
+// 价格/优惠码在每款末行，内存写 MB 且带千分位。
+func TestMultiPlanLinveo(t *testing.T) {
+	post := Post{ID: "225840", Title: "Linveo.com - Intel KVM VPS with 4GB RAM and NVMe disk from $2.81/month - Ohio and Texas",
+		Author: "lnx", URL: "https://lowendtalk.com/discussion/225840/x"}
+	detail := &Detail{Author: "lnx",
+		Text: `Happy New Year and welcome to the Linveo 2027 Intel sales thread! All nodes feature Intel Xeon Gold 6140 processors. Both locations feature 10 Gigabit connections and NVMe SSDs.
+
+Coupon code LET27INTELKVM2027
+
+Package Groups
+Intel KVM VPS (https://billing.linveo.com/order/main/index/intel-kvm-vps)
+Windows KVM VPS (https://billing.linveo.com/order/main/packages/windows-kvm-vps)
+
+Intel KVM 4GB
+
+4096 MB RAM
+
+2 CPU Cores
+
+25 GB NVMe SSD
+
+2000 GB Bandwidth
+
+Price: $2.81/month with coupon code LET27INTELKVM2027
+
+Intel KVM 8GB
+
+8192 MB RAM
+
+4 CPU Cores
+
+50 GB NVMe SSD
+
+2000 GB Bandwidth
+
+Price: $4.02/month with coupon code LET27INTELKVM2027
+
+Intel KVM 16GB
+
+16,384 MB RAM
+
+6 CPU Cores
+
+100 GB NVMe SSD
+
+4000 GB Bandwidth
+
+Price: $8.03/month with coupon code LET27INTELKVM2027
+
+Intel KVM VPS Features
+
+- Intel Xeon Gold 6140 CPUs
+- 1 IPv4 IP
+- /64 IPv6 Subnet`,
+		OrderLinks: []Link{
+			{URL: "https://billing.linveo.com/order/main/index/intel-kvm-vps", Text: "Intel KVM VPS"},
+			{URL: "https://billing.linveo.com/order/main/packages/windows-kvm-vps", Text: "Windows KVM VPS"},
+		}}
+	info := fallbackInfo(post, detail)
+	if len(info.Plans) != 3 {
+		t.Fatalf("应提取 3 个套餐，得到 %d", len(info.Plans))
+	}
+	want := []struct{ name, cpu, ram, disk, price string }{
+		{"Intel KVM 4GB", "2 vCore Xeon Gold 6140", "4 GB", "25 GB NVMe", "$2.81/month"},
+		{"Intel KVM 8GB", "4 vCore Xeon Gold 6140", "8 GB", "50 GB NVMe", "$4.02/month"},
+		{"Intel KVM 16GB", "6 vCore Xeon Gold 6140", "16 GB", "100 GB NVMe", "$8.03/month"},
+	}
+	for i, w := range want {
+		p := info.Plans[i]
+		if p.Name != w.name || p.CPU != w.cpu || p.RAM != w.ram || p.Disk != w.disk ||
+			p.Price != w.price || p.Coupon != "LET27INTELKVM2027" ||
+			p.OrderURL != "https://billing.linveo.com/order/main/index/intel-kvm-vps" {
+			t.Errorf("套餐%d 不对: %+v", i+1, p)
+		}
+	}
+	msg := FormatMessage(post, info)
+	for _, s := range []string{"【套餐1】", "【套餐3】", "$2.81/month", "$4.02/month", "$8.03/month"} {
+		if !strings.Contains(msg, s) {
+			t.Errorf("TG 消息缺 %q", s)
+		}
+	}
+	payloads := buildNodeAtlasPayloads(post, info, detail, time.Time{})
+	if len(payloads) != 3 || payloads[1].SourceID != "225840-2" ||
+		payloads[2].Price != "8.03" || payloads[2].PricePeriod != "month" ||
+		payloads[2].Memory != "16 GB" {
+		t.Errorf("NodeAtlas payload 不对: %+v", payloads)
+	}
+}

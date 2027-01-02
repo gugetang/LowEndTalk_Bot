@@ -66,7 +66,13 @@ func isPlanNameLine(line string) bool {
 	if line == "" || len([]rune(line)) > 80 {
 		return false
 	}
-	if isSpecLine(line) || isPriceLine(line) || isCouponLine(line) || isLinkLine(line) {
+	// 含 KVM 等虚拟化词的短行仍可能是套餐名（Intel KVM 4GB），
+	// 只要没有 CPU/内存/硬盘/网络配置字段
+	if specCategories(line) > 0 || isPriceLine(line) || isCouponLine(line) || isLinkLine(line) {
+		return false
+	}
+	lower := strings.ToLower(line)
+	if strings.Contains(lower, "ipv4") || strings.Contains(lower, "ipv6") {
 		return false
 	}
 	if strings.HasSuffix(line, ".") || strings.HasSuffix(line, "。") ||
@@ -97,6 +103,8 @@ func blockStart(lines []string, anchor, minStart int) int {
 		switch {
 		case isLinkLine(line):
 			return start // 上一款的链接行，不越过
+		case isPlanNameLine(line) && specCategories(line) == 0 && virtRe.MatchString(line):
+			return i // 含虚拟化词的套餐名（Intel KVM 4GB）是块首
 		case isSpecLine(line) || isPriceLine(line) || isCouponLine(line):
 			start = i
 		case isPlanNameLine(line):
@@ -312,6 +320,14 @@ func extractPlanBlocks(title, text string, orderLinks []Link) []*OfferInfo {
 	if allEmpty(func(p *OfferInfo) string { return p.IPv4 }) {
 		for _, plan := range plans {
 			plan.IPv4 = shared.IPv4
+		}
+	}
+	// 共享 CPU 型号（如全文统一 Xeon Gold 6140）补到没型号的款
+	if model := cpuModelRe.FindString(shared.CPU); model != "" {
+		for _, plan := range plans {
+			if plan.CPU != "" && !cpuModelRe.MatchString(plan.CPU) {
+				plan.CPU += " " + strings.Join(strings.Fields(model), " ")
+			}
 		}
 	}
 	if allEmpty(func(p *OfferInfo) string { return p.Coupon }) {
