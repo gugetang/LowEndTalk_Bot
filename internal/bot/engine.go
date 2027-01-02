@@ -501,7 +501,7 @@ func processPost(ctx context.Context, cfg *Config, state *State, em *ExitManager
 	if opts.DryRun {
 		fmt.Printf("\n===== [dry-run] 帖子 %s（AI 来源: %s）=====\n%s\n", post.ID, info.Source, message)
 		if cfg.NodeAtlasEnabled {
-			payloadJSON, _ := json.Marshal(buildNodeAtlasPayload(post, info, detail))
+			payloadJSON, _ := json.Marshal(buildNodeAtlasPayloads(post, info, detail, time.Time{}))
 			fmt.Printf("[dry-run] 优惠 API payload: %s\n", payloadJSON)
 		}
 		outcome.pushed = true
@@ -516,6 +516,15 @@ func processPost(ctx context.Context, cfg *Config, state *State, em *ExitManager
 	summary := info.Summary
 	if info.Merchant != "" {
 		summary = info.Merchant + " " + info.Price
+		if len(info.Plans) >= 2 {
+			var prices []string
+			for _, plan := range info.Plans {
+				if plan.Price != "" {
+					prices = append(prices, plan.Price)
+				}
+			}
+			summary = info.Merchant + " " + strings.Join(prices, " / ")
+		}
 	}
 	state.MarkPushedMeta(post.ID, post.Title, post.URL, summary, hash, detail.EditedAt)
 	if cfg.ReplyWatch {
@@ -537,8 +546,8 @@ func processPost(ctx context.Context, cfg *Config, state *State, em *ExitManager
 		state.UpdateReplyBaseline(post.ID, maxID, author)
 	}
 	// 同步记入优惠 API feed（接收方主动拉取，不影响 Telegram 结果）
-	outcome.nodeAtlasPushed = recordNodeAtlasOffer(cfg, state,
-		buildNodeAtlasPayload(post, info, detail))
+	outcome.nodeAtlasPushed = recordNodeAtlasOffers(cfg, state,
+		buildNodeAtlasPayloads(post, info, detail, time.Time{}))
 	outcome.pushed = true
 	if outcome.repushed {
 		log.Printf("已重推编辑帖子 %s: %s", post.ID, post.Title)

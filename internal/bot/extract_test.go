@@ -206,8 +206,10 @@ Open the holiday page and enter XMS27NY70FORUM in the Voucher Code field.`}
 	if info.Coupon != "XMS27NY70FORUM" {
 		t.Errorf("优惠码应为 XMS27NY70FORUM，得到 %s", info.Coupon)
 	}
-	if info.Price != "$10.08 / $28.80（首年）" {
-		t.Errorf("价格应为首年价并列，得到 %s", info.Price)
+	// 2GB/4GB 两款配置：多套餐拆分，各自首年价
+	if len(info.Plans) != 2 || info.Plans[0].Price != "$10.08（首年）" ||
+		info.Plans[1].Price != "$28.80（首年）" {
+		t.Errorf("应拆 2 款各自首年价，得到 %+v", info.Plans)
 	}
 	if info.CPU != "2 vCore" {
 		t.Errorf("CPU 应为 2 vCore，得到 %q", info.CPU)

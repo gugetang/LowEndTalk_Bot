@@ -70,7 +70,43 @@ func FormatMessage(post Post, info *OfferInfo) string {
 	if strings.TrimSpace(info.Promo) != "" {
 		b.WriteString("\n活动：" + escapeText(info.Promo))
 	}
-	// 套餐配置：一行一个字段，提取到才显示
+	if len(info.Plans) >= 2 {
+		// 多套餐：一条消息内分段列全部配置，每款独立价格/优惠码/购买链接
+		for i, plan := range info.Plans {
+			b.WriteString(fmt.Sprintf("\n\n【套餐%d】", i+1))
+			if strings.TrimSpace(plan.Name) != "" {
+				b.WriteString("<b>" + escapeText(strings.TrimSpace(plan.Name)) + "</b>")
+			}
+			writePlanFields(&b, plan)
+			if validHTTPURL(plan.OrderURL) {
+				b.WriteString(fmt.Sprintf("\n🛒 <a href=\"%s\">购买链接</a>",
+					html.EscapeString(strings.TrimSpace(plan.OrderURL))))
+			}
+		}
+		if validHTTPURL(post.URL) {
+			b.WriteString(fmt.Sprintf("\n\n📄 <a href=\"%s\">帖子链接</a>",
+				html.EscapeString(post.URL)))
+		}
+		return b.String()
+	}
+	writePlanFields(&b, info)
+	var links []string
+	if validHTTPURL(info.OrderURL) {
+		links = append(links, fmt.Sprintf(`🛒 <a href="%s">购买链接</a>`,
+			html.EscapeString(strings.TrimSpace(info.OrderURL))))
+	}
+	if validHTTPURL(post.URL) {
+		links = append(links, fmt.Sprintf(`📄 <a href="%s">帖子链接</a>`,
+			html.EscapeString(post.URL)))
+	}
+	if len(links) > 0 {
+		b.WriteString("\n" + strings.Join(links, " · "))
+	}
+	return b.String()
+}
+
+// writePlanFields 写一款套餐的配置/价格/优惠码行，一行一个字段，提取到才显示。
+func writePlanFields(b *strings.Builder, info *OfferInfo) {
 	fields := []struct{ label, value string }{
 		{"CPU", info.CPU},
 		{"内存", info.RAM},
@@ -96,19 +132,6 @@ func FormatMessage(post Post, info *OfferInfo) string {
 	if strings.TrimSpace(info.Coupon) != "" {
 		b.WriteString("\n优惠码：<code>" + escapeText(strings.TrimSpace(info.Coupon)) + "</code>")
 	}
-	var links []string
-	if validHTTPURL(info.OrderURL) {
-		links = append(links, fmt.Sprintf(`🛒 <a href="%s">购买链接</a>`,
-			html.EscapeString(strings.TrimSpace(info.OrderURL))))
-	}
-	if validHTTPURL(post.URL) {
-		links = append(links, fmt.Sprintf(`📄 <a href="%s">帖子链接</a>`,
-			html.EscapeString(post.URL)))
-	}
-	if len(links) > 0 {
-		b.WriteString("\n" + strings.Join(links, " · "))
-	}
-	return b.String()
 }
 
 // SendTelegram 通过 Bot API sendMessage 推送，固定跟随扫描出口。
@@ -120,6 +143,44 @@ func SendTelegram(ctx context.Context, cfg *Config, em *ExitManager, text string
 }
 
 func sendTelegramTo(ctx context.Context, cfg *Config, em *ExitManager, token, chatID, text string) error {
+	// 多套餐消息可能超 Telegram 4096 上限：按行分片顺序发送
+	for _, chunk := range splitTelegramChunks(text, 4000) {
+		if err := sendTelegramChunk(ctx, cfg, em, token, chatID, chunk); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// splitTelegramChunks 按行把消息切成不超过 limit 字符的片（不拆行，
+// 保证 HTML 标签不被截断）。
+func splitTelegramChunks(text string, limit int) []string {
+	if len([]rune(text)) <= limit {
+		return []string{text}
+	}
+	var chunks []string
+	var cur strings.Builder
+	curLen := 0
+	for _, line := range strings.Split(text, "\n") {
+		lineLen := len([]rune(line)) + 1
+		if curLen > 0 && curLen+lineLen > limit {
+			chunks = append(chunks, cur.String())
+			cur.Reset()
+			curLen = 0
+		}
+		if curLen > 0 {
+			cur.WriteString("\n")
+		}
+		cur.WriteString(line)
+		curLen += lineLen
+	}
+	if cur.Len() > 0 {
+		chunks = append(chunks, cur.String())
+	}
+	return chunks
+}
+
+func sendTelegramChunk(ctx context.Context, cfg *Config, em *ExitManager, token, chatID, text string) error {
 	payload, _ := json.Marshal(map[string]any{
 		"chat_id":                  chatID,
 		"text":                     text,

@@ -129,8 +129,8 @@ func checkReplies(ctx context.Context, cfg *Config, state *State, em *ExitManage
 		if publishedAt.IsZero() {
 			publishedAt = post.PostedAt
 		}
-		recordNodeAtlasOffer(cfg, state,
-			buildNodeAtlasPayloadAt(post, info, replyDetail, publishedAt))
+		recordNodeAtlasOffers(cfg, state,
+			buildNodeAtlasPayloads(post, info, replyDetail, publishedAt))
 		pushed++
 		log.Printf("已补推回帖 %s 回复 %s: %s", post.ID, reply.ID, post.Title)
 	}
@@ -149,6 +149,11 @@ func hasExtractedOffer(info *OfferInfo) bool {
 	for _, v := range []string{info.Price, info.Coupon, info.Plan,
 		info.CPU, info.RAM, info.Disk, info.Network} {
 		if strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	for _, plan := range info.Plans {
+		if hasExtractedOffer(plan) {
 			return true
 		}
 	}

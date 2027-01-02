@@ -19,6 +19,7 @@ import (
 type OfferInfo struct {
 	IsOffer  bool   `json:"is_offer"` // 是否为具体优惠帖（求助/讨论为 false）
 	Merchant string `json:"merchant"`
+	Name     string `json:"name"` // 套餐名（多套餐时每款一个）
 	Plan     string `json:"plan"`
 	CPU      string `json:"cpu"`
 	RAM      string `json:"ram"`
@@ -36,6 +37,10 @@ type OfferInfo struct {
 	Summary  string `json:"summary"`
 	Title    string `json:"-"` // 翻译后的标题（translate 模式），空则用原标题
 	Source   string `json:"-"` // ai / translate / fallback
+	// Plans 多套餐列表：帖子有多个配置时每款一条（字段同 OfferInfo），
+	// 顶层字段同步第一款；单套餐时为空，行为与原来一致。
+	Plans     []*OfferInfo `json:"plans,omitempty"`
+	BlockText string       `json:"-"` // 该款配置块原文（NodeAtlas raw_text 用）
 }
 
 const aiSystemPrompt = `你是一个 VPS 优惠线报编辑。根据用户给出的 LowEndTalk Offers 帖子标题、正文和链接，提取关键信息并输出中文线报。
@@ -54,8 +59,10 @@ const aiSystemPrompt = `你是一个 VPS 优惠线报编辑。根据用户给出
   "price": "价格与周期（如 $12/年），含原价与折后价",
   "coupon": "优惠码，没有则为空字符串",
   "promo": "促销活动（如 黑色星期五 / 网络星期一 / 限时抢购 / 圣诞促销），没有则为空字符串",
-  "order_url": "购买链接，从正文链接中选最像订购页的一个，没有则为空字符串"
+  "order_url": "购买链接，从正文链接中选最像订购页的一个，没有则为空字符串",
+  "plans": [{"name": "套餐名", "cpu": "", "ram": "", "disk": "", "network": "", "virt": "", "ipv4": "", "location": "", "plan": "", "price": "", "coupon": "", "order_url": ""}]
 }
+帖子有多个套餐配置时，plans 必须列出全部套餐，每款独立的配置/价格/优惠码/购买链接（链接按套餐就近匹配），不要只提取一款，也不要把多款字段混在一起；顶层字段填第一款。只有一个套餐时 plans 只放一款或留空数组。
 只提取商家、套餐配置、价格、优惠码、促销活动、购买链接，不要摘要和其它说明。所有字段用中文（专有名词可保留英文）。信息缺失的字段填空字符串，不要编造。`
 
 // ExtractOffer 按提取方式提取线报：
@@ -110,6 +117,7 @@ func extractAI(ctx context.Context, cfg *Config, em *ExitManager, post Post, det
 			if detail.FromReply {
 				sanitizeReplyInfo(info, detail)
 			}
+			normalizeAIPlans(info, post, detail)
 			if info.OrderURL == "" {
 				info.OrderURL = guessOrderURL(detail)
 			}
@@ -126,6 +134,9 @@ func (info *OfferInfo) Validate() bool {
 		return false
 	}
 	if !info.IsOffer {
+		return true
+	}
+	if len(info.Plans) >= 2 {
 		return true
 	}
 	filled := 0
@@ -254,7 +265,8 @@ func ParseAIJSON(text string) (*OfferInfo, bool) {
 		info.IsOffer = true
 	}
 	if info.IsOffer && strings.TrimSpace(info.Merchant) == "" &&
-		strings.TrimSpace(info.Plan) == "" && strings.TrimSpace(info.Price) == "" {
+		strings.TrimSpace(info.Plan) == "" && strings.TrimSpace(info.Price) == "" &&
+		len(info.Plans) == 0 {
 		return nil, false
 	}
 	return &info, true
@@ -286,6 +298,10 @@ func fallbackInfo(post Post, detail *Detail) *OfferInfo {
 		info.IsOffer = hasOfferKeywords(detail.Text)
 	}
 	extractKeywords(info, extractTitle, detail.Text)
+	// 多套餐：按配置块逐块提取，顶层字段改为第一款（优惠码等不串款）
+	if plans := extractPlanBlocks(extractTitle, detail.Text, detail.OrderLinks); len(plans) >= 2 {
+		applyPlans(info, plans)
+	}
 	return info
 }
 

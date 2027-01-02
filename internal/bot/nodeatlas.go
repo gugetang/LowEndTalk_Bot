@@ -63,7 +63,12 @@ func buildNodeAtlasPayloadAt(post Post, info *OfferInfo, detail *Detail, publish
 			extractTitle = "" // 回帖补推只从回复提取，标题旧值不补齐
 		}
 	}
-	extractKeywords(&cp, extractTitle, text)
+	if cp.BlockText == "" {
+		extractKeywords(&cp, extractTitle, text)
+	} else {
+		// 多套餐单款：只从本块补齐，不拿全文别款字段凑
+		extractKeywords(&cp, "", cp.BlockText)
+	}
 	if strings.TrimSpace(cp.Merchant) == "" {
 		author := post.Author
 		if author == "" && detail != nil {
@@ -90,7 +95,7 @@ func buildNodeAtlasPayloadAt(post Post, info *OfferInfo, detail *Detail, publish
 	}
 	bandwidth, traffic := splitNetwork(cp.Network)
 	price, period, currency := parsePrice(cp.Price)
-	if price == "" {
+	if price == "" && cp.BlockText == "" {
 		price, period, currency = parsePrice(extractPrice(extractTitle, text))
 	}
 	buyURL := strings.TrimSpace(cp.OrderURL)
@@ -225,6 +230,51 @@ func parsePrice(s string) (amount, period, currency string) {
 func nodeAtlasHash(payload NodeAtlasPayload) string {
 	raw, _ := json.Marshal(payload)
 	return ContentHash(string(raw))
+}
+
+// buildNodeAtlasPayloads 多套餐时每款一条 payload：第一款 source_id 用
+// 帖 ID（兼容已有记录），其余用 帖ID-序号，去重键区分配置，内容变化
+// 各自更新。单套餐返回一条，与原来一致。
+func buildNodeAtlasPayloads(post Post, info *OfferInfo, detail *Detail, publishedAt time.Time) []NodeAtlasPayload {
+	if len(info.Plans) < 2 {
+		return []NodeAtlasPayload{buildNodeAtlasPayloadAt(post, info, detail, publishedAt)}
+	}
+	var out []NodeAtlasPayload
+	for i, plan := range info.Plans {
+		cp := *plan
+		cp.Merchant = info.Merchant
+		cp.Title = info.Title
+		cp.Promo = info.Promo
+		if cp.Location == "" {
+			cp.Location = info.Location
+		}
+		if cp.Virt == "" {
+			cp.Virt = info.Virt
+		}
+		payload := buildNodeAtlasPayloadAt(post, &cp, detail, publishedAt)
+		if i > 0 {
+			payload.SourceID = post.ID + "-" + strconv.Itoa(i+1)
+		}
+		if strings.TrimSpace(plan.Name) != "" {
+			payload.ProductName = strings.TrimSpace(plan.Name)
+		}
+		if plan.BlockText != "" {
+			payload.RawText = truncateRunes(plan.BlockText, nodeAtlasRawTextLimit)
+		}
+		out = append(out, payload)
+	}
+	return out
+}
+
+// recordNodeAtlasOffers 把多套餐 payload 逐条记入 feed，任一新记/更新返回 true。
+func recordNodeAtlasOffers(cfg *Config, state *State, payloads []NodeAtlasPayload) bool {
+	changed := false
+	for _, payload := range payloads {
+		if recordNodeAtlasOffer(cfg, state, payload) {
+			changed = true
+		}
+	}
+	return changed
 }
 
 // recordNodeAtlasOffer 把一条优惠记入 API feed（开关关不记）。
